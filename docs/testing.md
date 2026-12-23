@@ -27,7 +27,7 @@ One RT-AC86U, all on 23 December 2026, kernel 6.18.68. This port has not been tr
 - CPU set to 2000 MHz, 1999 measured, 73 °C.
 - 391 MB of memory free.
 
-No device was on Wi-Fi during these checks. A 48 hour test began at about 18:00 UTC. Its result is not known yet.
+No device was on Wi-Fi during these checks.
 
 ### Earlier builds, same day
 
@@ -71,7 +71,7 @@ Both cores packed and unpacked data and compared the result.
 
 | Clock | Result |
 |---|---|
-| 1850 to 2000 MHz | 10 s each, no error, at most 73 °C. Longer use at 2000 is part of the 48 hour test |
+| 1850 to 2000 MHz | 10 s each, no error, at most 73 °C. |
 | 2050 MHz | 30 s without an error, 78 °C |
 | 2100 MHz | 10 s without an error, but a **wrong result after 25 s** in a longer test |
 | 2150 MHz | A wrong result within 10 s |

@@ -4,8 +4,7 @@ This is OpenWrt for a router that OpenWrt itself does not support. You get a rea
 build it yourself.
 
 > [!WARNING]
-> **This is a beta.** One router has been running a test build as its everyday system since 23 December 2026, and a 48 hour stability test
-> is under way there. The image of this release has the same patches and packages, but has not run on a real router yet. Install it only if
+> **This is a beta.** One router has been running a test build as its everyday system since 23 December 2026. The image of this release has the same patches and packages, but has not run on a real router yet. Install it only if
 > you can live without the router for a while.
 
 It is not made or supported by OpenWrt or ASUS.
