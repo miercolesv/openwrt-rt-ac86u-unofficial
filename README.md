@@ -34,6 +34,7 @@ The files are on the Releases page of this repository. **The first release is no
 
 - [Update](docs/update.md)
 - [When something goes wrong](docs/recovery.md), and the way back to ASUS firmware
+- [Keep the connection responsive under load](docs/sqm.md) (SQM)
 - [Run the CPU faster](docs/cpu-speed.md)
 
 ## Know the limits

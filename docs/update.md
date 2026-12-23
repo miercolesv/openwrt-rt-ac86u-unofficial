@@ -69,6 +69,11 @@ images of other RT-AC86U ports too. To install one anyway, use the [rescue mode]
 Install them in LuCI under System > Software. They come from OpenWrt's own servers, from its development branch. That branch moves on while
 this image stays the same, so over time some packages may no longer fit.
 
+![The Software page in LuCI on the test router: 5708 packages available, 159 MiB free](images/software.png)
+
+Install single packages when you need them. Do not upgrade all of them at once: that can bring in parts that do not fit this image. If
+something breaks, install the image again.
+
 **Kernel modules do not work that way.** Packages whose names begin with `kmod-` fit only the kernel they were built with, and OpenWrt's
 kernel is not exactly this one. A package that needs one that is not built in cannot be installed.
 
