@@ -1,0 +1,144 @@
+# What was tested
+
+State of 23 December 2026. Three lists: tested on a real router, tested in a virtual one, not tested.
+
+> [!IMPORTANT]
+> **This release has not run on a real router yet.** The tests below ran on earlier builds. The last of them, called "last test build"
+> here, has the same patches and packages as v0.9.0-beta.1.
+
+What this release changes against the last test build:
+
+- The `health` command is new.
+- The version of the port is shown in the system.
+- When the clock was lowered after an error, a note says so.
+- The CPU runs at 1800 MHz unless you change it. The last test build came with 1950 by default, and the test router was set to 2000.
+- A search for the highest clock and a check for files of older test builds were removed.
+
+## On a real router
+
+One RT-AC86U, all on 23 December 2026, kernel 6.18.68. This port has not been tried on any other router.
+
+### Last test build
+
+- Installed as an update with `sysupgrade`, settings kept.
+- `one-disk setup`: back by itself, settings kept, all checks good about a minute after the start. The disk shows 163.0 MB, 158.2 free. Before
+  it was 63.
+- Both radios on: 2.4 GHz on channel 1, 5 GHz on channel 100 at 80 MHz. No radio or kernel error.
+- CPU set to 2000 MHz, 1999 measured, 73 °C.
+- 391 MB of memory free.
+
+No device was on Wi-Fi during these checks. A 48 hour test began at about 18:00 UTC. Its result is not known yet.
+
+### Earlier builds, same day
+
+These tests were **not repeated** on the last test build. Most of them ran before the memory fence around the radios was removed, before the
+one-disk layout, and at 1800 MHz.
+
+| What | Result |
+|---|---|
+| Install through the rescue mode | Works. The router has to be turned off and on after the upload |
+| 10 restarts, 5 cold starts | 15 of 15, no crash record |
+| WAN and all LAN ports | Work, internet through NAT |
+| WPA3 on both bands, WPA2 on 2.4 GHz | Devices joined |
+| Computer moved from cable to 5 GHz and back | 1 of 38 pings lost |
+| USB | A stick is recognised on both ports, no files copied |
+| LED button | All lights off and on |
+| Radar channel 52, 20 MHz and 80 MHz | 60 s check, then on; left within a second of simulated radar |
+| Radar channel 100, 80 MHz | The same |
+| Update with `sysupgrade` | Settings kept, several times |
+
+### Measurements
+
+Most are single runs, so take them as rough values.
+
+| What | Result | How |
+|---|---|---|
+| Internet by cable | 950 down, 430 up Mbit/s | fast.com on a 1 Gbit/s line, offloading on, GRO off |
+| Internet on 5 GHz | 590 down, 430 up Mbit/s | fast.com, 80 MHz, close to the router |
+| Internet on 5 GHz, after further changes | 630 down, 380 up Mbit/s | fast.com, presumably on channel 100. Which change helped is not known |
+| Most that 5 GHz carried | 674 Mbit/s | Real downloads, counted at the radio. Channel 100, 80 MHz, link 867 Mbit/s |
+| Load during that | 63 % and 31 % of the two cores | Read during the same test |
+| Internet on 2.4 GHz | about 100 Mbit/s | 20 MHz, next to the router. Program and direction were not noted |
+| Power on 5 GHz, channel 40 | 13.25 dBm per chain | Target value read from the radio firmware, not measured with an instrument |
+| Power on 5 GHz, channel 100 | 20.5 dBm per chain | The same |
+| Power on 2.4 GHz, channel 1 | 11.5 dBm per chain | The same |
+
+The Wi-Fi speed of the ASUS firmware was not measured, so there is nothing to compare with.
+
+### CPU above 1800 MHz
+
+Both cores packed and unpacked data and compared the result.
+
+| Clock | Result |
+|---|---|
+| 1850 to 2000 MHz | 10 s each, no error, at most 73 °C. Longer use at 2000 is part of the 48 hour test |
+| 2050 MHz | 30 s without an error, 78 °C |
+| 2100 MHz | 10 s without an error, but a **wrong result after 25 s** in a longer test |
+| 2150 MHz | A wrong result within 10 s |
+
+The wrong results came without a freeze or a message. The voltage was the same throughout. ChaCha20 encryption was 17 % faster at 2100 than at
+1800 MHz. Other routers can have a lower limit.
+
+## In a virtual router
+
+An emulator runs the unchanged system and update tools of the real image, with a piece of memory as flash: same partitions, same block size,
+four bad blocks. The kernel is the same version with the emulator's console added. There are no radios, no switch, no bootloader and no real
+flash driver.
+
+The last test build passed all of these on 23 December 2026:
+
+- First install next to the ASUS firmware, then one disk
+- Update from an older build
+- Switch to one disk, and another update after it
+- Factory reset with one disk
+- Start with a damaged disk, repaired by an update
+- Update cut off near its end, repaired by another update
+- Rescue upload to either firmware slot, then one disk again
+- Refusal of an older image that could not start with one disk
+
+**This release has not been through it yet.**
+
+The `health` command and the service that lowers the CPU clock were tested on a computer with stand-ins for the router's parts. All cases
+passed. You can repeat that with `tests/run.sh`, see [build.md](build.md#check-the-result).
+
+## Not tested
+
+**Installing and updating**
+
+- This release on a real router.
+- Any other RT-AC86U or RT-AC2900, or another hardware revision.
+- Installing from the web page of the ASUS or Merlin firmware. It was tried once with a very early build, and the router did not come up.
+  Use the rescue mode.
+- Going back to the ASUS or Merlin firmware from the one-disk layout. Both were put back through the rescue mode earlier, before
+  OpenWrt first ran on this router.
+- Rescue upload with the one-disk layout on a real router.
+- Power cut during an update on a real router, and a start from the spare copy of the rescue mode.
+- `backup.sh` on a real router with ASUS firmware.
+
+**Wi-Fi**
+
+- Real radar. The simulated one starts behind the detector.
+- Radar channels other than 52 and 100 as the main channel.
+- Wrong WPA3 passwords since patch 0047. That they do no harm is concluded from the code.
+- A device that keeps its address when it moves from cable to Wi-Fi (patch 0044). The computer in the test had two addresses.
+- Speed and load with and without the memory fence.
+- The Wi-Fi button: no result was recorded.
+
+**Everything else**
+
+- Days or weeks of use.
+- The service that lowers the CPU clock, after a real error on a real router.
+- Speed of USB drives and of VPNs.
+- Internet with a login (PPPoE), IPv6, VLANs, guest networks and mesh: nothing is recorded about them.
+
+## Tests by the author of the base port
+
+Measured in November 2026 by the author of `asus-rt-ac86u`, on another router and with another build:
+
+- 90 restarts with patch 0020: no crash. Without it, 8 of 90 crashed.
+- WPA3 and WPA2 on four networks, two per band.
+- A crash leaves a record in flash, and the router restarts.
+- WireGuard with both ends on the router: 589 Mbit/s with one connection. With one end elsewhere it should be faster.
+- A fast USB 3 drive read only 35 to 44 MB/s from its start. The cause is not known.
+
+If you try something from the list above, a report helps, also when it works. Please leave out passwords and addresses.
