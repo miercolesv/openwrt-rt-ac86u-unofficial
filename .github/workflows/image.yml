@@ -1,0 +1,52 @@
+name: Image
+
+# Builds the image and keeps it for 30 days: Actions > Image > the run > Artifacts.
+# Starts when something that goes into the image changes, or by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - VERSION
+      - openwrt/**
+      - scripts/build.sh
+      - scripts/get-cferam.py
+      - .github/workflows/image.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+      - name: Make room
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
+          df -h /
+      - name: Build
+        run: scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image
+          path: out/
+          retention-days: 30
+      - name: Keep bcm4908img for the tests
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools
+          path: ~/openwrt-rt-ac86u/staging_dir/host/bin/bcm4908img
+          retention-days: 30
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: ~/openwrt-rt-ac86u/*.log
+          retention-days: 7
