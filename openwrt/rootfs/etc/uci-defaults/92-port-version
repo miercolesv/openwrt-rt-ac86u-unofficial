@@ -1,0 +1,4 @@
+# Show the version of this port next to OpenWrt's own, in LuCI and in "ubus call system board"
+v="$(cat /etc/port-version 2>/dev/null)"
+[ -z "$v" ] || sed -i "s/^\(OPENWRT_RELEASE=\"[^\"(]*[^\"( ]\).*\"\$/\1 (unofficial RT-AC86U port $v)\"/" /usr/lib/os-release
+exit 0

@@ -1,0 +1,8 @@
+# Make room for the setting. 1800 is the speed the CPU starts with, so nothing changes until another
+# one is chosen, see /etc/init.d/cpuclock.
+[ -n "$(uci -q get system.cpuclock.mhz)" ] || {
+	uci set system.cpuclock=cpuclock
+	uci set system.cpuclock.mhz=1800
+	uci commit system
+}
+exit 0

@@ -1,0 +1,42 @@
+#!/bin/sh
+# Use all the flash as one disk for settings and packages:
+#
+#   one-disk                 what it looks like now
+#   one-disk setup IMAGE     install IMAGE and switch to one disk. Settings are kept, as in an update
+#
+# From then on updates, "keep settings" and factory reset work as usual. Joined are the rest of the
+# firmware slot in use, the other slot without its first 8 MiB (a spare copy of the rescue mode),
+# and "misc2", where ASUS firmware keeps its /jffs. Never touched: bootloader, radio calibration,
+# ASUS settings. An upload in rescue mode goes back to the plain layout.
+. /lib/functions.sh
+. /lib/functions/system.sh
+. /lib/upgrade/one-disk.sh
+
+show() {
+	if ! one_disk_active; then echo "Not set up: the disk is the rest of the firmware slot."
+	elif grep -q " /overlay ubifs " /proc/mounts && one_disk_has "$(one_disk_ubi disk)" rootfs_data; then echo "One disk:"
+	else echo "Set up, but NOT IN USE: the disk could not be read, or an update was cut off. Install the image again."; fi
+	df -h /overlay
+}
+
+setup() { # image
+	local n
+	[ -f "$1" ] || { echo "Image not found: $1"; return 1; }
+	one_disk_active && { echo "Already set up."; return 1; }
+	[ "$(one_disk_size disk)" = $((0xbc80000)) ] && [ "$(one_disk_size ubi_boot)" = $ONE_DISK_BOOT ] ||
+		{ echo "The flash does not look as expected, nothing was changed."; return 1; }
+	n="$(find_mtd_index disk_mark)"
+	[ "$(cat /sys/class/mtd/mtd$n/bad_blocks 2>/dev/null)" = 0 ] || { echo "Bad blocks where the mark goes, nothing was changed."; return 1; }
+	sysupgrade -T "$1" >/dev/null || { echo "Not an image for this router."; return 1; }
+	one_disk_image_ok "$1" || { echo "This image does not know the one-disk layout."; return 1; }
+	[ "$(bcm4908img extract -i "$1" -t rootfs | wc -c)" -le $ONE_DISK_MAX_SYSTEM ] || { echo "The system in this image is too large."; return 1; }
+	echo "Switching to one disk. The router restarts by itself; do not cut the power."
+	touch /tmp/one-disk
+	sysupgrade "$1" || { rm -f /tmp/one-disk; return 1; }
+}
+
+case "$1" in
+"") show ;;
+setup) setup "$2" ;;
+*) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+esac

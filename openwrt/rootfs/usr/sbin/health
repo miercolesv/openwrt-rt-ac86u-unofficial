@@ -1,0 +1,79 @@
+#!/bin/sh
+# Is the router all right? One line per check and a verdict. Read-only, a few seconds:
+#
+#   health              on the router, or from a computer: ssh root@192.168.1.1 health
+#
+# Shows no names, addresses or passwords, so the output can go into a bug report.
+# Ends with 0 if all is well, 1 if something is wrong, 2 if it needs a moment.
+S="${SYS:-}"
+bad=0
+wait=0
+ok() { echo "  ok    $1"; }
+no() { echo "  BAD   $1"; bad=$((bad + 1)); }
+note() { echo "        $1"; }
+
+up="$(cut -d. -f1 $S/proc/uptime)"
+note "version $(cat $S/etc/port-version 2>/dev/null || echo unknown), running for $((up / 3600)) h $((up % 3600 / 60)) min"
+
+# Wi-Fi: every radio that is meant to be on
+wifi() { # radio number
+	local r="radio$1" i="phy$1-ap0" on="" s st c band
+	case "$(uci -q get wireless.$r.band)" in 2g) band="2.4 GHz" ;; 5g) band="5 GHz" ;; *) no "radio $1 was not found"; return ;; esac
+	for s in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-iface$/\1/p'); do
+		[ "$(uci -q get "wireless.$s.device")" = "$r" ] && [ "$(uci -q get "wireless.$s.disabled")" != 1 ] && on=1
+	done
+	[ "$(uci -q get wireless.$r.disabled)" != 1 ] || on=""
+	[ -n "$on" ] || { note "$band is switched off in the settings"; return; }
+
+	st="$(ubus call "hostapd.$i" get_status 2>/dev/null | sed -n 's/.*"status": "\([A-Z_]*\)".*/\1/p')"
+	c="$(iw dev "$i" info 2>/dev/null | sed -n 's/.*channel \([0-9]*\) .*width: \([0-9]* MHz\).*/channel \1, \2/p')"
+	if [ "$st" = ENABLED ]; then ok "$band on, $c, $(iw dev "$i" station dump 2>/dev/null | grep -c '^Station') device(s)"
+	elif [ "$up" -lt 180 ]; then note "$band is starting. On channels 52 to 144 it listens for radar for a minute first"; wait=1
+	else no "$band is not on (${st:-no answer})"; fi
+}
+set -f
+wifi 0
+wifi 1
+set +f
+
+# The radios' driver says so when their firmware stops
+e="$(dmesg | grep -E 'halted or crashed|watchdog has fired|not responding|DMA addr|WARNING:|BUG:|Oops:|Oops - |Internal error|Kernel panic' | tail -n 3)"
+if [ -z "$e" ]; then ok "no radio or kernel failure since the start"; else no "failures since the start:"; echo "$e" | cut -c1-150; fi
+n="$(ls $S/root/crash 2>/dev/null | wc -l)"
+[ "$n" = 0 ] || note "$n crash record(s) in /root/crash, the newest: $(ls $S/root/crash | sort | tail -n 1)"
+
+# The measured speed is 1 or 2 MHz off
+want="$(uci -q get system.cpuclock.mhz)"
+want="${want:-1800}"
+is="$(cat $S/sys/module/bcm4908_cpuclock/parameters/mhz 2>/dev/null)"
+is="${is:-1800}"
+low=""
+[ ! -e $S/etc/cpuclock.lowered ] || read -r low why < $S/etc/cpuclock.lowered
+if [ "$is" -lt $((want - 25)) ] && [ "$up" -lt 180 ]; then note "CPU at $is MHz, going to $want"; wait=1
+elif [ "$is" -lt $((want - 25)) ]; then no "CPU at $is MHz, not $want as set"
+elif [ "$low" = "$want" ]; then no "CPU at $is MHz, because $why. Set a speed again to clear this"
+else ok "CPU at $is MHz"; fi
+t="$(cat $S/sys/class/thermal/thermal_zone0/temp 2>/dev/null)"
+if [ "${t:-0}" -lt 95000 ]; then ok "$((${t:-0} / 1000)) C"; else no "$((t / 1000)) C is hot"; fi
+a="$(sed -n 's/^MemAvailable: *\([0-9]*\) .*/\1/p' $S/proc/meminfo)"
+if [ "$a" -gt 50000 ]; then ok "$((a / 1024)) MB of memory free"; else no "only $((a / 1024)) MB of memory free"; fi
+
+if ! grep -q " /overlay ubifs rw" $S/proc/mounts; then no "settings are kept in memory only: the disk cannot be read or written"
+else
+	set -- $(df -k /overlay | tail -n 1)
+	ok "disk of $(($2 / 1024)) MB, $(($4 / 1024)) MB free"
+fi
+# Set by the last step of the start. Without it OpenWrt begins with a fresh disk at the next one
+if [ "$(readlink $S/overlay/.fs_state)" = 2 ]; then ok "the start was finished, settings are permanent"
+elif [ "$up" -lt 180 ]; then note "still starting"; wait=1
+else no "the start did not finish: settings would be lost at the next one"; fi
+
+# The beginning of the firmware slot that is not in use: file names can be read in it
+b="$(sed -n 's/^mtd\([0-9]*\):.*"backup"$/\1/p' $S/proc/mtd)"
+f="$(dd if=$S/dev/mtd$b bs=131072 count=64 2>/dev/null | tr -c 'a-z0-9.' '\n' | sed -n 's/.*\(cferam\.[0-9][0-9][0-9]\)$/\1/p' | sort -u | tr '\n' ' ')"
+if [ -n "$f" ]; then ok "spare copy of the rescue mode: ${f% }"; else no "no spare copy of the rescue mode"; fi
+
+echo
+if [ $bad -gt 0 ]; then echo "$bad problem(s) found."; exit 1
+elif [ $wait = 1 ]; then echo "Not ready yet. Run this again in a minute."; exit 2
+else echo "All good."; fi

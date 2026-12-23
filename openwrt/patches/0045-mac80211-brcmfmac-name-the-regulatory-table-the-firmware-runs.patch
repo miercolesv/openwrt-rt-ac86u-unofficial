@@ -1,0 +1,46 @@
+diff --git a/package/kernel/mac80211/patches/brcm/898-wifi-brcmfmac-name-the-regulatory-table-the-firmware-runs.patch b/package/kernel/mac80211/patches/brcm/898-wifi-brcmfmac-name-the-regulatory-table-the-firmware-runs.patch
+new file mode 100644
+index 0000000000..431389e365
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/898-wifi-brcmfmac-name-the-regulatory-table-the-firmware-runs.patch
+@@ -0,0 +1,40 @@
++From: rt-ac86u-openwrt <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: name the regulatory table the firmware runs
++
++Log the country and the regulatory table revision at start-up. BCM4366c0
++firmware 10.28.2 of linux-firmware holds a single entry, the worldwide XT,
++so no board setting can select another; 10.10.131.116 holds E0/962 and
++others and runs the one the board's ccode and regrev name. Nothing else
++shows which of the two happened.
++
++---
++diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
++index 1f6cb33..9ec3def 100644
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
++@@ -270,6 +270,7 @@ int brcmf_c_preinit_dcmds(struct brcmf_if *ifp)
++ 	struct brcmf_fweh_info *fweh = drvr->fweh;
++ 	u8 buf[BRCMF_DCMD_SMLEN];
++ 	struct brcmf_bus *bus;
+++	struct brcmf_fil_country_le country = {};
++ 	struct brcmf_rev_info_le revinfo;
++ 	struct brcmf_rev_info *ri;
++ 	char *clmver;
++@@ -406,6 +407,17 @@ int brcmf_c_preinit_dcmds(struct brcmf_if *ifp)
++ 		brcmf_dbg(INFO, "CLM version = %s\n", clmver);
++ 	}
++ 
+++	/* The firmware picks its regulatory table from ccode and regrev of the
+++	 * board's NVRAM and falls back to a worldwide one if it has no such
+++	 * entry, without telling. Name the one it runs.
+++	 */
+++	err = brcmf_fil_iovar_data_get(ifp, "country", &country,
+++				       sizeof(country));
+++	if (!err)
+++		brcmf_info("country %.3s, regulatory table %.3s/%d\n",
+++			   country.country_abbrev, country.ccode,
+++			   le32_to_cpu(country.rev));
+++
++ 	/* set mpc */
++ 	err = brcmf_fil_iovar_int_set(ifp, "mpc", 1);
++ 	if (err) {

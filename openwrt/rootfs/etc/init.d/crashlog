@@ -1,0 +1,42 @@
+#!/bin/sh /etc/rc.common
+# Move kernel crash records out of flash partition misc3.
+#
+# A panic can only write into an empty record, and misc3 holds 16. Left alone it
+# fills up and the next crash leaves no trace. This keeps the newest ones as
+# files and frees the records.
+
+START=98
+
+PSTORE=/sys/fs/pstore
+DIR=/root/crash
+KEEP=10
+
+boot() {
+	local f name stamp moved=0
+
+	stamp="$(date -u +%Y%m%d-%H%M%S)"
+	for f in "$PSTORE"/*; do
+		[ -f "$f" ] || continue
+		name="$DIR/$stamp-${f##*/}"
+		mkdir -p "$DIR"
+		# Free the record only once its copy is complete
+		if cp "$f" "$name.tmp" && cmp -s "$f" "$name.tmp" && mv "$name.tmp" "$name"; then
+			rm -f "$f"
+			moved=$((moved + 1))
+		else
+			rm -f "$name.tmp"
+			logger -t crashlog -p daemon.err "could not save ${f##*/}, left in flash"
+		fi
+	done
+	[ "$moved" -gt 0 ] || return 0
+
+	logger -t crashlog -p daemon.warn "saved $moved crash record(s) to $DIR"
+	# File names sort by time
+	ls "$DIR" | sort -r | tail -n +$((KEEP + 1)) | while read -r f; do
+		rm -f "$DIR/$f"
+	done
+}
+
+start() {
+	boot
+}

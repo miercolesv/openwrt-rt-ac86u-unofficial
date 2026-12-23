@@ -1,0 +1,78 @@
+diff --git a/target/linux/bcm4908/config-6.18 b/target/linux/bcm4908/config-6.18
+index d14f6eea8b..a4f6eebec6 100644
+--- a/target/linux/bcm4908/config-6.18
++++ b/target/linux/bcm4908/config-6.18
+@@ -133,6 +133,8 @@ CONFIG_GPIO_GENERIC=y
+ CONFIG_GPIO_GENERIC_PLATFORM=y
+ CONFIG_GRO_CELLS=y
+ CONFIG_HARDIRQS_SW_RESEND=y
++CONFIG_HARDLOCKUP_DETECTOR_BUDDY=y
++CONFIG_HARDLOCKUP_DETECTOR_COUNTS_HRTIMER=y
+ CONFIG_HAS_DMA=y
+ CONFIG_HAS_IOMEM=y
+ CONFIG_HAS_IOPORT=y
+@@ -155,6 +157,7 @@ CONFIG_JFFS2_ZLIB=y
+ CONFIG_LEDS_BCM63138=y
+ CONFIG_LEDS_GPIO=y
+ CONFIG_LIBFDT=y
++CONFIG_LOCKUP_DETECTOR=y
+ CONFIG_LOCK_DEBUGGING_SUPPORT=y
+ CONFIG_LOCK_SPIN_ON_OWNER=y
+ CONFIG_LRU_GEN_WALKS_MMU=y
+@@ -176,6 +179,7 @@ CONFIG_MTD_NAND_ECC=y
+ CONFIG_MTD_NAND_ECC_SW_HAMMING=y
+ CONFIG_MTD_OF_PARTS_BCM4908=y
+ # CONFIG_MTD_OF_PARTS_LINKSYS_NS is not set
++CONFIG_MTD_PSTORE=y
+ CONFIG_MTD_RAW_NAND=y
+ CONFIG_MTD_SPLIT_CFE_BOOTFS=y
+ # CONFIG_MTD_SPLIT_SQUASHFS_ROOT is not set
+@@ -242,6 +246,12 @@ CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y
+ CONFIG_POWER_RESET=y
+ CONFIG_POWER_RESET_SYSCON=y
+ CONFIG_POWER_SUPPLY=y
++CONFIG_PSTORE=y
++CONFIG_PSTORE_BLK=y
++CONFIG_PSTORE_BLK_BLKDEV=""
++CONFIG_PSTORE_BLK_KMSG_SIZE=64
++CONFIG_PSTORE_BLK_MAX_REASON=2
++CONFIG_PSTORE_ZONE=y
+ CONFIG_PTP_1588_CLOCK_OPTIONAL=y
+ CONFIG_QUEUED_RWLOCKS=y
+ CONFIG_QUEUED_SPINLOCKS=y
+diff --git a/target/linux/bcm4908/patches-6.18/316-arm64-dts-broadcom-bcmbca-rt-ac86u-keep-crash-records-in-misc3.patch b/target/linux/bcm4908/patches-6.18/316-arm64-dts-broadcom-bcmbca-rt-ac86u-keep-crash-records-in-misc3.patch
+new file mode 100644
+index 0000000000..ee78b28280
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/316-arm64-dts-broadcom-bcmbca-rt-ac86u-keep-crash-records-in-misc3.patch
+@@ -0,0 +1,30 @@
++From: Daaboulex <39669593+Daaboulex@users.noreply.github.com>
++Subject: [PATCH] arm64: dts: broadcom: bcmbca: rt-ac86u: keep crash records in misc3
++
++misc3 is a 1 MiB partition the vendor firmware used and OpenWrt does
++not. Make it writable and name it to mtdpstore on the board's command
++line, so the kernel keeps its last panic records there: the unit's RAM
++does not survive a reset, so a RAM log cannot. The same line makes a
++soft lockup, a hard lockup and a hung task panic, so the watchdog
++reboots the unit and the panic leaves a record.
++
++---
++--- a/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
+++++ b/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
++@@ -18,7 +18,7 @@
++ 	};
++ 
++ 	chosen {
++-		bootargs = "earlycon=bcm63xx_uart,0xff800640 console=ttyS0,115200 swiotlb=noforce";
+++		bootargs = "earlycon=bcm63xx_uart,0xff800640 console=ttyS0,115200 swiotlb=noforce pstore_blk.blkdev=misc3 softlockup_panic=1 nmi_watchdog=panic sysctl.kernel.hung_task_panic=1";
++ 	};
++ 
++ 	memory@0 {
++@@ -243,7 +243,6 @@
++ 		partition@f600000 {
++ 			label = "misc3";
++ 			reg = <0xf600000 0x100000>;
++-			read-only;
++ 		};
++ 
++ 		partition@f700000 {

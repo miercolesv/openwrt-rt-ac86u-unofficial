@@ -1,0 +1,25 @@
+# Attach the big disk before the system looks for "rootfs_data", see /lib/upgrade/one-disk.sh.
+# Before the failsafe mode, so that a factory reset works from there.
+
+. /lib/upgrade/one-disk.sh
+
+one_disk_start() {
+	local disk
+	one_disk_active || return 0
+	# Rescue mode or an update that was cut off: the system has a small disk of its own
+	one_disk_has "$(one_disk_ubi ubi)" rootfs_data && return 0
+
+	ubiattach -m "$(find_mtd_index disk)" >/dev/null 2>&1
+	disk="$(one_disk_ubi disk)"
+	if [ -z "$disk" ]; then
+		echo "one-disk: the disk cannot be read, settings are kept in memory only" > /dev/kmsg
+		return 0
+	fi
+	one_disk_nodes "$disk"
+	one_disk_has "$disk" rootfs_data || {
+		ubimkvol "/dev/$disk" -N rootfs_data -m >/dev/null
+		one_disk_nodes "$disk"
+	}
+}
+
+[ "$INITRAMFS" = "1" ] || boot_hook_add preinit_main one_disk_start

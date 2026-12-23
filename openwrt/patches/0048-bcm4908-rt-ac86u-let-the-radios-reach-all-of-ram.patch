@@ -1,0 +1,64 @@
+From: rt-ac86u-openwrt <builder@localhost>
+Subject: [PATCH] bcm4908: rt-ac86u: let the radios reach all of RAM
+
+Undoes the fence of 0013: no more copying of every Wi-Fi packet through a
+pool of its own, and 64 MiB more RAM. The closed firmware of the radios can
+read all of RAM again, as with the vendor's firmware.
+
+---
+diff --git a/target/linux/bcm4908/patches-6.18/319-arm64-dts-broadcom-bcmbca-rt-ac86u-let-the-radios-reach-all-of-RAM.patch b/target/linux/bcm4908/patches-6.18/319-arm64-dts-broadcom-bcmbca-rt-ac86u-let-the-radios-reach-all-of-RAM.patch
+new file mode 100644
+index 0000000000..ebc116c245
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/319-arm64-dts-broadcom-bcmbca-rt-ac86u-let-the-radios-reach-all-of-RAM.patch
+@@ -0,0 +1,50 @@
++From: rt-ac86u-openwrt <builder@localhost>
++Subject: [PATCH] arm64: dts: broadcom: bcmbca: rt-ac86u: let the radios reach all of RAM
++
++The fence around the radios copies every Wi-Fi packet through a pool of
++its own, received ones with their whole 2 KiB buffer, and takes 64 of
++the 512 MiB. Undo it: the radios read and write packets where they are,
++as with the vendor's firmware. Their closed firmware can then reach all
++of RAM again, as it can there.
++
++
++---
++--- a/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
+++++ b/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
++@@ -26,18 +26,6 @@
++ 		reg = <0x00 0x00 0x00 0x20000000>;
++ 	};
++ 
++-	reserved-memory {
++-		radio0_dma: wifi@1c000000 {
++-			compatible = "restricted-dma-pool";
++-			reg = <0x00 0x1c000000 0x00 0x2000000>;
++-		};
++-
++-		radio1_dma: wifi@1e000000 {
++-			compatible = "restricted-dma-pool";
++-			reg = <0x00 0x1e000000 0x00 0x2000000>;
++-		};
++-	};
++-
++ 	gpio-keys-polled {
++ 		compatible = "gpio-keys-polled";
++ 		poll-interval = <20>;
++@@ -254,15 +242,13 @@
++ };
++ 
++ &pcie0 {
++-	memory-region = <&radio0_dma>;
++-	dma-ranges = <0x02000000 0x00 0x1c000000 0x1c000000 0x00 0x2000000>;
+++	dma-ranges = <0x02000000 0x00 0x00000000 0x00000000 0x00 0x20000000>;
++ 	brcm,enable-ssc;
++ 	status = "okay";
++ };
++ 
++ &pcie1 {
++-	memory-region = <&radio1_dma>;
++-	dma-ranges = <0x02000000 0x00 0x1e000000 0x1e000000 0x00 0x2000000>;
+++	dma-ranges = <0x02000000 0x00 0x00000000 0x00000000 0x00 0x20000000>;
++ 	brcm,enable-ssc;
++ 	status = "okay";
++ };

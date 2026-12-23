@@ -1,0 +1,26 @@
+#!/bin/sh /etc/rc.common
+# Turn GRO off on the wired ports.
+#
+# GRO joins received packets. This router's Ethernet chip cannot take them apart again or
+# compute checksums, so routing them costs more CPU than it saves: measured with software
+# offloading, 92 % of a core for 818 Mbit/s with GRO, 75 % for 879 without.
+# "/etc/init.d/gro_off stop" turns it back on until the next start.
+
+START=15
+
+set_gro() {
+	local p
+
+	for p in eth0 wan lan1 lan2 lan3 lan4; do
+		[ -e "/sys/class/net/$p" ] && ethtool -K "$p" gro "$1"
+	done
+	return 0
+}
+
+start() {
+	set_gro off
+}
+
+stop() {
+	set_gro on
+}

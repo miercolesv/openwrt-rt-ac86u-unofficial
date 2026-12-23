@@ -1,0 +1,490 @@
+diff --git a/package/kernel/mac80211/patches/brcm/899-wifi-brcmfmac-follow-the-firmware-s-radar-handling-of-an-access-point.patch b/package/kernel/mac80211/patches/brcm/899-wifi-brcmfmac-follow-the-firmware-s-radar-handling-of-an-access-point.patch
+new file mode 100644
+index 0000000000..8c642f7a9e
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/899-wifi-brcmfmac-follow-the-firmware-s-radar-handling-of-an-access-point.patch
+@@ -0,0 +1,484 @@
++From: rt-ac86u-openwrt <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: follow the firmware's radar handling of an access point
++
++brcmfmac announces DFS offload and then says nothing more, so user space
++waits forever for the channel availability check and an access point never
++starts on a radar channel.
++
++Firmware for routers does the check, the monitoring and the move itself and
++reports its state through the dfs_status iovar: idle, pre-ISM check, in
++service, channel switch, post-ISM check, out of channels. Poll it, tell
++cfg80211 when a check starts and ends, when radar was found and where the
++access point went.
++
++The radar detector is a separate switch and off by default, and the firmware
++runs its check, and reports it as passed, with the detector off as well.
++Turn on the detector and 802.11h, and 802.11d off, as the vendor's software
++does; read the detector back, and refuse the channel if it is not on. Only
++"in service" with the detector on ends a check successfully. If the firmware
++stays idle on a radar channel, does not answer, or the detector goes off,
++stop the access point. Other channels are set up exactly as before.
++
++Writing to dfs_simulate_radar in the debugfs folder of the wiphy makes the
++firmware act as if it had seen radar, to test all this without a source.
++
++Layout and state numbers come from the vendor's dongle firmware
++10.10.131.116 (dfs_status copies 12 bytes: state, time, cleared chanspec),
++the radar setting from its handler (0x25bbce) and the function that starts
++the check (0x25af5a), the names from the vendor's wl tool.
++
++Not tested on hardware.
++
++---
++diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++index b067f41..79c757f 100644
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++@@ -13,6 +13,7 @@
++ #include <linux/unaligned.h>
++ #include <linux/ctype.h>
++ #include <linux/leds.h>
+++#include <linux/debugfs.h>
++ #include <net/cfg80211.h>
++ #include <net/netlink.h>
++ #include <uapi/linux/if_arp.h>
++@@ -5388,6 +5389,232 @@ static void brcmf_cfg80211_reenable_mbss(struct brcmf_cfg80211_info *cfg,
++ 	}
++ }
++ 
+++#define BRCMF_DFS_POLL_CAC		msecs_to_jiffies(500)
+++#define BRCMF_DFS_POLL_ISM		msecs_to_jiffies(1000)
+++#define BRCMF_DFS_IDLE_MAX		msecs_to_jiffies(5000)
+++
+++static int brcmf_cfg80211_get_channel(struct wiphy *wiphy,
+++				      struct wireless_dev *wdev,
+++				      unsigned int link_id,
+++				      struct cfg80211_chan_def *chandef);
+++
+++static bool brcmf_dfs_required(struct wiphy *wiphy,
+++			       const struct cfg80211_chan_def *chandef)
+++{
+++	return cfg80211_chandef_dfs_required(wiphy, chandef,
+++					     NL80211_IFTYPE_AP) > 0;
+++}
+++
+++/* The firmware runs its channel check, and reports it as passed, with the radar
+++ * detector off as well. Only this setting says that something is listening.
+++ */
+++static bool brcmf_dfs_detector_on(struct brcmf_if *ifp)
+++{
+++	u32 radar = 0;
+++
+++	return !brcmf_fil_cmd_int_get(ifp, BRCMF_C_GET_RADAR, &radar) &&
+++	       radar == 1;
+++}
+++
+++static void brcmf_dfs_disable(struct brcmf_if *ifp)
+++{
+++	brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_RADAR, 0);
+++	brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_SPECT_MANAGMENT, 0);
+++	ifp->vif->dfs_on = false;
+++}
+++
+++/* 802.11h and the radar detector, in the order the vendor software uses, which
+++ * turns 802.11d off first. The radio must be down.
+++ */
+++static int brcmf_dfs_enable(struct brcmf_if *ifp)
+++{
+++	s32 err;
+++
+++	ifp->vif->dfs_on = true;
+++	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_RADAR, 1);
+++	if (!err)
+++		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_SPECT_MANAGMENT,
+++					    1);
+++	if (!err && !brcmf_dfs_detector_on(ifp))
+++		err = -EIO;
+++	if (err)
+++		brcmf_dfs_disable(ifp);
+++	return err;
+++}
+++
+++/* Writing anything makes the firmware act as if it had just seen radar. It
+++ * refuses unless the detector is on and the channel is a radar channel.
+++ */
+++static ssize_t brcmf_dfs_simulate_write(struct file *file,
+++					const char __user *buf, size_t count,
+++					loff_t *ppos)
+++{
+++	struct brcmf_cfg80211_info *cfg = file->private_data;
+++	struct brcmf_if *ifp = netdev_priv(cfg_to_ndev(cfg));
+++	s32 err;
+++
+++	wiphy_lock(cfg->wiphy);
+++	err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_RADAR, 2);
+++	wiphy_unlock(cfg->wiphy);
+++
+++	return err < 0 ? err : count;
+++}
+++
+++static const struct file_operations brcmf_dfs_simulate_fops = {
+++	.owner = THIS_MODULE,
+++	.open = simple_open,
+++	.write = brcmf_dfs_simulate_write,
+++};
+++
+++static void brcmf_dfs_cac_event(struct brcmf_cfg80211_vif *vif,
+++				enum nl80211_radar_event event)
+++{
+++	vif->dfs_cac = event == NL80211_RADAR_CAC_STARTED;
+++	cfg80211_cac_event(vif->wdev.netdev, &vif->dfs_chandef, event,
+++			   GFP_KERNEL, 0);
+++}
+++
+++/* The firmware checks a radar channel, watches it and leaves it on its own.
+++ * Follow its state and tell cfg80211. A check only counts as passed when the
+++ * firmware says it is in service on the channel with the detector on.
+++ */
+++static void brcmf_dfs_worker(struct wiphy *wiphy, struct wiphy_work *work)
+++{
+++	struct brcmf_cfg80211_vif *vif = container_of(work,
+++						      struct brcmf_cfg80211_vif,
+++						      dfs_work.work);
+++	struct brcmf_if *ifp = vif->ifp;
+++	struct brcmf_pub *drvr = ifp->drvr;
+++	struct brcmf_dfs_status_le status = {};
+++	struct cfg80211_chan_def chandef = {};
+++	unsigned long delay = BRCMF_DFS_POLL_ISM;
+++	s32 err;
+++
+++	if (!test_bit(BRCMF_VIF_STATUS_AP_CREATED, &vif->sme_state))
+++		return;
+++
+++	err = brcmf_fil_iovar_data_get(ifp, "dfs_status", &status,
+++				       sizeof(status));
+++	if (!err)
+++		err = brcmf_cfg80211_get_channel(wiphy, &vif->wdev, 0, &chandef);
+++	if (err || !cfg80211_chandef_valid(&chandef)) {
+++		bphy_err(drvr, "no DFS status (%d), stopping the access point\n",
+++			 err);
+++		goto stop;
+++	}
+++
+++	switch (le32_to_cpu(status.state)) {
+++	case BRCMF_DFS_STATE_CSA:
+++	case BRCMF_DFS_STATE_PREISM_OOC:
+++	case BRCMF_DFS_STATE_POSTISM_OOC:
+++		/* Radar on the old channel; the new one follows */
+++		if (vif->dfs_cac)
+++			brcmf_dfs_cac_event(vif, NL80211_RADAR_CAC_ABORTED);
+++		if (!vif->dfs_radar &&
+++		    brcmf_dfs_required(wiphy, &vif->dfs_chandef)) {
+++			vif->dfs_radar = true;
+++			cfg80211_radar_event(wiphy, &vif->dfs_chandef,
+++					     GFP_KERNEL);
+++		}
+++		delay = BRCMF_DFS_POLL_CAC;
+++		goto again;
+++	default:
+++		break;
+++	}
+++
+++	if (!cfg80211_chandef_identical(&chandef, &vif->dfs_chandef)) {
+++		if (vif->dfs_cac)
+++			brcmf_dfs_cac_event(vif, NL80211_RADAR_CAC_ABORTED);
+++		/* The move can be over before a poll sees it */
+++		if (!vif->dfs_radar &&
+++		    brcmf_dfs_required(wiphy, &vif->dfs_chandef))
+++			cfg80211_radar_event(wiphy, &vif->dfs_chandef,
+++					     GFP_KERNEL);
+++		vif->dfs_radar = false;
+++		vif->dfs_in_service = false;
+++		vif->dfs_idle_since = 0;
+++		vif->dfs_chandef = chandef;
+++		cfg80211_ch_switch_notify(vif->wdev.netdev, &chandef, 0);
+++	}
+++
+++	/* A channel without radar needs no check. Nothing moves the access
+++	 * point from here, so there is nothing left to follow.
+++	 */
+++	if (!brcmf_dfs_required(wiphy, &chandef))
+++		return;
+++
+++	if (!brcmf_dfs_detector_on(ifp)) {
+++		bphy_err(drvr, "radar detector is off on channel %d, stopping the access point\n",
+++			 chandef.chan->hw_value);
+++		goto stop;
+++	}
+++
+++	switch (le32_to_cpu(status.state)) {
+++	case BRCMF_DFS_STATE_PREISM_CAC:
+++	case BRCMF_DFS_STATE_POSTISM_CAC:
+++		vif->dfs_idle_since = 0;
+++		vif->dfs_in_service = false;
+++		if (!vif->dfs_cac)
+++			brcmf_dfs_cac_event(vif, NL80211_RADAR_CAC_STARTED);
+++		delay = BRCMF_DFS_POLL_CAC;
+++		break;
+++	case BRCMF_DFS_STATE_ISM:
+++		vif->dfs_idle_since = 0;
+++		if (vif->dfs_in_service)
+++			break;
+++		/* Cleared earlier, or between two polls */
+++		if (!vif->dfs_cac)
+++			brcmf_dfs_cac_event(vif, NL80211_RADAR_CAC_STARTED);
+++		brcmf_dfs_cac_event(vif, NL80211_RADAR_CAC_FINISHED);
+++		vif->dfs_in_service = true;
+++		break;
+++	default:
+++		/* Idle, or a state this driver does not know: nothing watches
+++		 * for radar. Allow for the start-up, then get off the air.
+++		 */
+++		if (!vif->dfs_idle_since)
+++			vif->dfs_idle_since = jiffies | 1;
+++		if (time_after(jiffies, vif->dfs_idle_since +
+++					BRCMF_DFS_IDLE_MAX)) {
+++			bphy_err(drvr, "firmware does no radar check on channel %d (state %u), stopping the access point\n",
+++				 chandef.chan->hw_value,
+++				 le32_to_cpu(status.state));
+++			goto stop;
+++		}
+++		delay = BRCMF_DFS_POLL_CAC;
+++		break;
+++	}
+++
+++again:
+++	wiphy_delayed_work_queue(wiphy, &vif->dfs_work, delay);
+++	return;
+++
+++stop:
+++	if (vif->dfs_cac)
+++		brcmf_dfs_cac_event(vif, NL80211_RADAR_CAC_ABORTED);
+++	brcmf_fil_cmd_int_set(ifp, BRCMF_C_DOWN, 1);
+++	cfg80211_stop_iface(wiphy, &vif->wdev, GFP_KERNEL);
+++}
+++
+++static void brcmf_dfs_start(struct wiphy *wiphy, struct brcmf_cfg80211_vif *vif,
+++			    const struct cfg80211_chan_def *chandef)
+++{
+++	vif->dfs_chandef = *chandef;
+++	vif->dfs_idle_since = 0;
+++	vif->dfs_cac = false;
+++	vif->dfs_radar = false;
+++	vif->dfs_in_service = false;
+++	if (brcmf_dfs_required(wiphy, chandef))
+++		wiphy_delayed_work_queue(wiphy, &vif->dfs_work, 0);
+++}
+++
+++static void brcmf_dfs_stop(struct wiphy *wiphy, struct brcmf_cfg80211_vif *vif)
+++{
+++	wiphy_delayed_work_cancel(wiphy, &vif->dfs_work);
+++	if (vif->dfs_cac)
+++		brcmf_dfs_cac_event(vif, NL80211_RADAR_CAC_ABORTED);
+++}
+++
++ static s32
++ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
++ 			struct cfg80211_ap_settings *settings)
++@@ -5409,6 +5636,7 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
++ 	bool mbss;
++ 	int is_11d;
++ 	bool supports_11d;
+++	bool dfs;
++ 	bool closednet;
++ 
++ 	brcmf_dbg(TRACE, "ctrlchn=%d, center=%d, bw=%d, beacon_interval=%d, dtim_period=%d,\n",
++@@ -5433,6 +5661,19 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
++ 		supports_11d = true;
++ 	}
++ 
+++	/* Radar channels need 802.11h, which excludes 802.11d */
+++	dfs = dev_role == NL80211_IFTYPE_AP &&
+++	      brcmf_dfs_required(wiphy, &settings->chandef);
+++	if (dfs) {
+++		if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_DOT11H) ||
+++		    !brcmf_ap_owns_radio(ifp)) {
+++			bphy_err(drvr, "refusing radar channel %d: no radar detection\n",
+++				 settings->chandef.chan->hw_value);
+++			return -EOPNOTSUPP;
+++		}
+++		is_11d = 0;
+++	}
+++
++ 	memset(&ssid_le, 0, sizeof(ssid_le));
++ 	if (settings->ssid == NULL || settings->ssid_len == 0) {
++ 		ie_offset = DOT11_MGMT_HDR_LEN + DOT11_BCN_PRB_FIXED_LEN;
++@@ -5458,6 +5699,11 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
++ 
++ 	/* Parameters shared by all radio interfaces */
++ 	if (!mbss) {
+++		/* Left over from a start on a radar channel that failed */
+++		if (ifp->vif->dfs_on) {
+++			brcmf_fil_cmd_int_set(ifp, BRCMF_C_DOWN, 1);
+++			brcmf_dfs_disable(ifp);
+++		}
++ 		if ((supports_11d) && (is_11d != ifp->vif->is_11d)) {
++ 			err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_REGULATORY,
++ 						    is_11d);
++@@ -5494,6 +5740,15 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
++ 				goto exit;
++ 			}
++ 			brcmf_fil_iovar_int_set(ifp, "apsta", 0);
+++			if (dfs) {
+++				err = brcmf_dfs_enable(ifp);
+++				if (err) {
+++					bphy_err(drvr, "radar detector does not turn on (%d), refusing channel %d\n",
+++						 err,
+++						 settings->chandef.chan->hw_value);
+++					goto exit;
+++				}
+++			}
++ 		}
++ 
++ 		err = brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_INFRA, 1);
++@@ -5636,6 +5891,8 @@ brcmf_cfg80211_start_ap(struct wiphy *wiphy, struct net_device *ndev,
++ 	brcmf_config_ap_mgmt_ie(ifp->vif, &settings->beacon);
++ 	set_bit(BRCMF_VIF_STATUS_AP_CREATED, &ifp->vif->sme_state);
++ 	brcmf_net_setcarrier(ifp, true);
+++	if (dev_role == NL80211_IFTYPE_AP && !mbss)
+++		brcmf_dfs_start(wiphy, ifp->vif, &settings->chandef);
++ 
++ exit:
++ 	if ((err) && (!mbss)) {
++@@ -5659,6 +5916,8 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
++ 
++ 	brcmf_dbg(TRACE, "Enter\n");
++ 
+++	brcmf_dfs_stop(wiphy, ifp->vif);
+++
++ 	if (ifp->vif->wdev.iftype == NL80211_IFTYPE_AP) {
++ 		/* Due to most likely deauths outstanding we sleep */
++ 		/* first to make sure they get processed by fw. */
++@@ -5699,6 +5958,8 @@ static int brcmf_cfg80211_stop_ap(struct wiphy *wiphy, struct net_device *ndev,
++ 					 err);
++ 			if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_MBSS))
++ 				brcmf_fil_iovar_int_set(ifp, "mbss", 0);
+++			if (ifp->vif->dfs_on)
+++				brcmf_dfs_disable(ifp);
++ 			brcmf_fil_cmd_int_set(ifp, BRCMF_C_SET_REGULATORY,
++ 					      ifp->vif->is_11d);
++ 			/* Bring device back up so it can be used again */
++@@ -6422,6 +6683,7 @@ struct brcmf_cfg80211_vif *brcmf_alloc_vif(struct brcmf_cfg80211_info *cfg,
++ 	vif->wdev.wiphy = cfg->wiphy;
++ 	vif->wdev.iftype = type;
++ 	init_completion(&vif->mgmt_tx);
+++	wiphy_delayed_work_init(&vif->dfs_work, brcmf_dfs_worker);
++ 
++ 	brcmf_init_prof(&vif->profile);
++ 
++@@ -7611,11 +7873,17 @@ static int brcmf_construct_chaninfo(struct brcmf_cfg80211_info *cfg,
++ 			err = brcmf_fil_bsscfg_int_query(ifp, "per_chan_info",
++ 							 &chaninfo);
++ 			if (!err) {
+++				/* With DFS in the firmware the radar flag alone
+++				 * keeps an access point off until the check;
+++				 * NO_IR would keep it off for good.
+++				 */
++ 				if (chaninfo & WL_CHAN_RADAR)
++-					channel->flags |=
++-						(IEEE80211_CHAN_RADAR |
++-						 IEEE80211_CHAN_NO_IR);
++-				if (chaninfo & WL_CHAN_PASSIVE)
+++					channel->flags |= IEEE80211_CHAN_RADAR;
+++				if ((chaninfo & WL_CHAN_RADAR) &&
+++				    brcmf_feat_is_enabled(ifp,
+++							  BRCMF_FEAT_DOT11H))
+++					continue;
+++				if (chaninfo & (WL_CHAN_RADAR | WL_CHAN_PASSIVE))
++ 					channel->flags |=
++ 						IEEE80211_CHAN_NO_IR;
++ 			}
++@@ -9100,6 +9368,11 @@ struct brcmf_cfg80211_info *brcmf_cfg80211_attach(struct brcmf_pub *drvr,
++ 		goto priv_out;
++ 	}
++ 
+++	if (brcmf_feat_is_enabled(ifp, BRCMF_FEAT_DOT11H))
+++		debugfs_create_file("dfs_simulate_radar", 0200,
+++				    wiphy->debugfsdir, cfg,
+++				    &brcmf_dfs_simulate_fops);
+++
++ 	/* If cfg80211 didn't disable 40MHz HT CAP in wiphy_register(),
++ 	 * setup 40MHz in 2GHz band and enable OBSS scanning. Check this
++ 	 * before brcmf_setup_wiphybands(), which clears the HT capabilities
++diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.h b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.h
++index 7b9bf8f..0586bef 100644
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.h
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.h
++@@ -240,6 +240,13 @@ struct vif_saved_ie {
++  * @cqm_rssi_low: Lower RSSI limit for CQM monitoring
++  * @cqm_rssi_high: Upper RSSI limit for CQM monitoring
++  * @cqm_rssi_last: Last RSSI reading for CQM monitoring
+++ * @dfs_work: follows the firmware's radar handling of an access point
+++ * @dfs_chandef: channel user space was last told about
+++ * @dfs_idle_since: when the firmware was first seen idle on a radar channel
+++ * @dfs_cac: a channel availability check was reported and not ended
+++ * @dfs_radar: radar was reported for @dfs_chandef
+++ * @dfs_in_service: @dfs_chandef was reported as checked and clear
+++ * @dfs_on: 802.11h and the radar detector were turned on
++  */
++ struct brcmf_cfg80211_vif {
++ 	struct brcmf_if *ifp;
++@@ -257,6 +264,13 @@ struct brcmf_cfg80211_vif {
++ 	s32 cqm_rssi_low;
++ 	s32 cqm_rssi_high;
++ 	s32 cqm_rssi_last;
+++	struct wiphy_delayed_work dfs_work;
+++	struct cfg80211_chan_def dfs_chandef;
+++	unsigned long dfs_idle_since;
+++	bool dfs_cac;
+++	bool dfs_radar;
+++	bool dfs_in_service;
+++	bool dfs_on;
++ };
++ 
++ /* association inform */
++diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.h b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.h
++index 22dbc9a..c852e09 100644
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.h
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil.h
++@@ -79,6 +79,9 @@
++ #define BRCMF_C_SET_FAKEFRAG			219
++ #define BRCMF_C_GET_KEY_PRIMARY			235
++ #define BRCMF_C_SET_KEY_PRIMARY			236
+++#define BRCMF_C_GET_RADAR			242
+++#define BRCMF_C_SET_RADAR			243
+++#define BRCMF_C_SET_SPECT_MANAGMENT		244
++ #define BRCMF_C_SET_SCAN_PASSIVE_TIME		258
++ #define BRCMF_C_GET_VAR				262
++ #define BRCMF_C_SET_VAR				263
++diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil_types.h b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil_types.h
++index c8eaa2c..019ad08 100644
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil_types.h
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fwil_types.h
++@@ -837,6 +837,31 @@ struct brcmf_fil_country_le {
++ 	char ccode[BRCMF_COUNTRY_BUF_SZ];
++ };
++ 
+++/* DFS state of the firmware, as the dfs_status iovar reports it */
+++enum brcmf_dfs_state {
+++	BRCMF_DFS_STATE_IDLE = 0,
+++	BRCMF_DFS_STATE_PREISM_CAC = 1,
+++	BRCMF_DFS_STATE_ISM = 2,
+++	BRCMF_DFS_STATE_CSA = 3,
+++	BRCMF_DFS_STATE_POSTISM_CAC = 4,
+++	BRCMF_DFS_STATE_PREISM_OOC = 5,
+++	BRCMF_DFS_STATE_POSTISM_OOC = 6,
+++};
+++
+++/**
+++ * struct brcmf_dfs_status_le - answer to the dfs_status iovar.
+++ *
+++ * @state: enum brcmf_dfs_state.
+++ * @duration_ms: time spent in @state.
+++ * @chanspec_cleared: channel the last completed check cleared, 0 if none.
+++ */
+++struct brcmf_dfs_status_le {
+++	__le32 state;
+++	__le32 duration_ms;
+++	__le16 chanspec_cleared;
+++	__le16 pad;
+++};
+++
++ /**
++  * struct brcmf_rev_info_le - device revision info.
++  *

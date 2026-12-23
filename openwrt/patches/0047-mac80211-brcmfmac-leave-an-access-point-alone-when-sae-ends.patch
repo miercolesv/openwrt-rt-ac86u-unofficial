@@ -1,0 +1,41 @@
+diff --git a/package/kernel/mac80211/patches/brcm/900-wifi-brcmfmac-leave-an-access-point-alone-when-sae-ends.patch b/package/kernel/mac80211/patches/brcm/900-wifi-brcmfmac-leave-an-access-point-alone-when-sae-ends.patch
+new file mode 100644
+index 0000000..c7d4fef
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/900-wifi-brcmfmac-leave-an-access-point-alone-when-sae-ends.patch
+@@ -0,0 +1,35 @@
++From: rt-ac86u-openwrt <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: leave an access point alone when SAE ends
++
++hostapd reports the result of each SAE authentication to the driver
++through external_auth. "Add generic external SAE authentication support"
++implements that call for a station only: on success it resumes a paused
++association with assoc_mgr_cmd, and on any other status it disconnects.
++
++On an access point the first is refused by BCM4366c0 firmware and logs
++"Failed to resume assoc(-52)" for each station that joins. The second
++runs for a wrong password, and also for statuses that belong to a normal
++exchange, such as an unsupported group: it sends WLC_DISASSOC on the
++access point's own interface and reports a disconnect that cfg80211
++only expects from a station.
++
++There is nothing to do for an access point, so return early.
++
++---
++diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++index 79c757f..f418b6d 100644
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
++@@ -6573,6 +6573,12 @@ brcmf_cfg80211_external_auth(struct wiphy *wiphy, struct net_device *ndev,
++ 
++ 	brcmf_dbg(TRACE, "Enter\n");
++ 
+++	/* hostapd reports the result of every SAE authentication here. The rest
+++	 * of this function is for a station.
+++	 */
+++	if (ifp->vif->wdev.iftype == NL80211_IFTYPE_AP)
+++		return 0;
+++
++ 	if (!brcmf_feat_is_enabled(ifp, BRCMF_FEAT_SAE_EXT))
++ 		return -EOPNOTSUPP;
++ 

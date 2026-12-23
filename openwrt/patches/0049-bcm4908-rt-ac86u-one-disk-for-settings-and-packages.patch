@@ -1,0 +1,263 @@
+From: rt-ac86u-openwrt <builder@localhost>
+Subject: [PATCH] bcm4908: rt-ac86u: one disk for settings and packages
+
+Offer a second flash layout: the system alone in 32 MiB of the firmware
+slot, and the rest of the slot, the slot not in use without its first 8 MiB,
+and misc2 joined to one disk of 188 MiB for "rootfs_data". Those 8 MiB hold a
+spare copy of the bootloader's second stage and its rescue mode.
+
+A mark in the slot chooses the layout, so a rescue upload, which writes the
+whole slot, goes back to the plain one. Nothing changes until "one-disk
+setup" is run. Updates to images without this patch are refused in the
+one-disk layout, because they could not start.
+
+---
+diff --git a/target/linux/bcm4908/base-files/lib/upgrade/platform.sh b/target/linux/bcm4908/base-files/lib/upgrade/platform.sh
+index c69a6b8a99..911b7b4ef0 100644
+--- a/target/linux/bcm4908/base-files/lib/upgrade/platform.sh
++++ b/target/linux/bcm4908/base-files/lib/upgrade/platform.sh
+@@ -256,6 +256,9 @@ platform_check_image() {
+ 			;;
+ 	esac
+ 
++	# /lib/upgrade/one-disk.sh
++	one_disk_check_image "$1" || error=1
++
+ 	return $error
+ }
+ 
+@@ -373,6 +376,8 @@ platform_do_upgrade_ubi() {
+ 		exit 1
+ 	}
+ 
++	one_disk_prepare "$1" "$dir/root" || nand_do_upgrade_failed
++
+ 	# Flash bootfs MTD partition with new one
+ 	mtd erase bootfs || {
+ 		echo "Failed to erase bootfs" >&2
+@@ -385,6 +390,7 @@ platform_do_upgrade_ubi() {
+ 		exit 1
+ 	}
+ 
++	[ -n "$ONE_DISK" ] && one_disk_upgrade $dir/root
+ 	nand_do_upgrade $dir/root
+ }
+ 
+@@ -435,6 +441,11 @@ platform_do_upgrade() {
+ 	# Jush flash firmware partition as is
+ 	[ -n "$(find_mtd_index backup)" ] && PART_NAME=backup
+ 	[ -n "$(find_mtd_index fallback)" ] && PART_NAME=fallback
++	# The rest of that slot can be part of the big disk, /lib/upgrade/one-disk.sh
++	local part
++	for part in storage disk; do
++		[ -z "$(one_disk_ubi $part)" ] || ubidetach -m "$(find_mtd_index $part)"
++	done
+ 	mtd erase $PART_NAME
+ 	default_do_upgrade "$1" "bcm4908img extract -t firmware"
+ }
+diff --git a/target/linux/bcm4908/patches-6.18/320-arm64-dts-broadcom-bcmbca-rt-ac86u-one-disk.patch b/target/linux/bcm4908/patches-6.18/320-arm64-dts-broadcom-bcmbca-rt-ac86u-one-disk.patch
+new file mode 100644
+index 0000000000..205a10a5cf
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/320-arm64-dts-broadcom-bcmbca-rt-ac86u-one-disk.patch
+@@ -0,0 +1,43 @@
++From: rt-ac86u-openwrt <builder@localhost>
++Subject: [PATCH] arm64: dts: broadcom: bcmbca: rt-ac86u: one disk
++
++Tell the partition parser to offer the one-disk layout, and updates that
++this image knows it.
++
++The disk includes misc2, where the vendor's firmware keeps add-on scripts
++(/jffs), nothing it or the bootloader needs to start, so allow writing
++there. Protect the bootloader itself, which was writable, in return.
++
++---
++--- a/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
+++++ b/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
++@@ -194,6 +194,7 @@
++ 		partition@0 {
++ 			label = "cferom";
++ 			reg = <0x0 0x100000>;
+++			read-only;
++ 
++ 			nvmem-layout {
++ 				compatible = "fixed-layout";
++@@ -209,11 +210,13 @@
++ 		partition@100000 {
++ 			compatible = "brcm,bcm4908-firmware";
++ 			reg = <0x100000 0x5f00000>;
+++			one-disk = "rt-ac86u-one-disk";
++ 		};
++ 
++ 		partition@6000000 {
++ 			compatible = "brcm,bcm4908-firmware";
++ 			reg = <0x6000000 0x5f00000>;
+++			one-disk = "rt-ac86u-one-disk";
++ 		};
++ 
++ 		partition@bf00000 {
++@@ -225,7 +228,6 @@
++ 		partition@c700000 {
++ 			label = "misc2";
++ 			reg = <0xc700000 0x2f00000>;
++-			read-only;
++ 		};
++ 
++ 		partition@f600000 {
+diff --git a/target/linux/generic/files/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c b/target/linux/generic/files/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
+index c4432fc7db..8c94e8f2f9 100644
+--- a/target/linux/generic/files/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
++++ b/target/linux/generic/files/drivers/mtd/mtdsplit/mtdsplit_cfe_bootfs.c
+@@ -7,6 +7,7 @@
+ #include <linux/jffs2.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/mtd/concat.h>
+ #include <linux/mtd/mtd.h>
+ #include <linux/mtd/partitions.h>
+ #include <linux/of.h>
+@@ -17,7 +18,42 @@
+ #define je16_to_cpu(x) ((x).v16)
+ #define je32_to_cpu(x) ((x).v32)
+ 
+-#define NR_PARTS		2
++#define NR_PARTS		5
++
++/*
++ * "One disk" layout of the ASUS RT-AC86U. The firmware slot in use is
++ *
++ *   0x0000000  bootfs
++ *   0x0800000  ubi        the system only
++ *   0x2800000  disk_mark  says that this layout is in use, otherwise "ubi"
++ *                         goes on to the end of the slot
++ *   0x2880000  disk_rest  joined with "storage" and "misc2" to "disk"
++ *
++ * The mark lies in the slot, so whatever writes a whole slot, like the
++ * bootloader's rescue mode, also goes back to the plain layout.
++ */
++#define DISK_BOOT_OFFSET	0x0800000
++#define DISK_MARK_OFFSET	0x2800000
++#define DISK_REST_OFFSET	0x2880000
++#define DISK_MARK		"RT-AC86U ONEDISK"
++#define SPARE_BOOTFS_SIZE	0x800000
++
++static bool disk_marked(struct mtd_info *mtd)
++{
++	char buf[sizeof(DISK_MARK) - 1];
++	size_t offset, retlen;
++	int err;
++
++	/* Writing skips bad blocks, so the mark is in the first good one */
++	for (offset = DISK_MARK_OFFSET; offset < DISK_REST_OFFSET; offset += mtd->erasesize) {
++		err = mtd_read(mtd, offset, sizeof(buf), &retlen, (void *)buf);
++		if ((!err || mtd_is_bitflip(err)) && retlen == sizeof(buf) &&
++		    !memcmp(buf, DISK_MARK, sizeof(buf)))
++			return true;
++	}
++
++	return false;
++}
+ 
+ static int mtdsplit_cfe_bootfs_parse(struct mtd_info *mtd,
+ 				     const struct mtd_partition **pparts,
+@@ -29,15 +65,30 @@ static int mtdsplit_cfe_bootfs_parse(struct mtd_info *mtd,
+ 	size_t rootfs_offset;
+ 	size_t retlen;
+ 	size_t offset;
++	int nr = 2;
+ 	int err;
+ 
+ 	/*
+-	 * Only the active slot is "firmware".  -ENOENT tells
+-	 * add_mtd_partitions() that this parser has nothing to split for
+-	 * "backup", so it skips it instead of deleting every partition.
++	 * Only the active slot is "firmware". The other one is not used, and
++	 * most of it can hold files. Keep its beginning, though: the bootloader
++	 * takes its second stage, which has the rescue mode, from either slot,
++	 * so an update that is cut off can be repaired as long as it is there.
+ 	 */
+-	if (strcmp(mtd->name, "firmware"))
+-		return -ENOENT;
++	if (strcmp(mtd->name, "firmware")) {
++		if (strcmp(mtd->name, "backup") || mtd->size <= SPARE_BOOTFS_SIZE)
++			return -ENOENT;
++
++		parts = kcalloc(1, sizeof(*parts), GFP_KERNEL);
++		if (!parts)
++			return -ENOMEM;
++
++		parts[0].name = "storage";
++		parts[0].offset = SPARE_BOOTFS_SIZE;
++		parts[0].size = mtd->size - SPARE_BOOTFS_SIZE;
++		*pparts = parts;
++
++		return 1;
++	}
+ 
+ 	/* Find the end of JFFS2 bootfs partition */
+ 	offset = 0;
+@@ -73,9 +124,27 @@ static int mtdsplit_cfe_bootfs_parse(struct mtd_info *mtd,
+ 	parts[1].offset = rootfs_offset;
+ 	parts[1].size = mtd->size - rootfs_offset;
+ 
++	if (of_property_present(mtd_get_of_node(mtd), "one-disk") &&
++	    mtd->size > DISK_REST_OFFSET && rootfs_offset < DISK_MARK_OFFSET) {
++		if (disk_marked(mtd))
++			parts[1].size = DISK_MARK_OFFSET - rootfs_offset;
++
++		/* Always there: the update that changes the layout needs them */
++		parts[2].name = "ubi_boot";
++		parts[2].offset = DISK_BOOT_OFFSET;
++		parts[2].size = DISK_MARK_OFFSET - DISK_BOOT_OFFSET;
++		parts[3].name = "disk_mark";
++		parts[3].offset = DISK_MARK_OFFSET;
++		parts[3].size = DISK_REST_OFFSET - DISK_MARK_OFFSET;
++		parts[4].name = "disk_rest";
++		parts[4].offset = DISK_REST_OFFSET;
++		parts[4].size = mtd->size - DISK_REST_OFFSET;
++		nr = NR_PARTS;
++	}
++
+ 	*pparts = parts;
+ 
+-	return NR_PARTS;
++	return nr;
+ }
+ 
+ static const struct of_device_id mtdsplit_cfe_bootfs_of_match_table[] = {
+@@ -92,3 +161,35 @@ static struct mtd_part_parser mtdsplit_cfe_bootfs_parser = {
+ };
+ 
+ module_mtd_part_parser(mtdsplit_cfe_bootfs_parser);
++
++/* Join what is not needed for starting. Nothing is written here. */
++static int __init disk_join(void)
++{
++	static const char * const names[] = { "disk_rest", "storage", "misc2" };
++	struct mtd_info *sub[ARRAY_SIZE(names)], *disk;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(names); i++) {
++		sub[i] = get_mtd_device_nm(names[i]);
++		if (IS_ERR(sub[i]))
++			goto put;
++	}
++
++	disk = mtd_concat_create(sub, ARRAY_SIZE(names), "disk");
++	if (!disk)
++		goto put;
++
++	disk->ecc_strength = sub[0]->ecc_strength;
++	disk->ecc_step_size = sub[0]->ecc_step_size;
++	disk->bitflip_threshold = sub[0]->bitflip_threshold;
++	if (!mtd_device_register(disk, NULL, 0))
++		return 0;
++
++	mtd_concat_destroy(disk);
++put:
++	while (i--)
++		put_mtd_device(sub[i]);
++
++	return 0;
++}
++late_initcall(disk_join);

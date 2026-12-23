@@ -1,0 +1,105 @@
+diff --git a/package/network/services/hostapd/patches/056-AP-write-the-default-management-group-cipher-when-the-driver-does-AP-MLME.patch b/package/network/services/hostapd/patches/056-AP-write-the-default-management-group-cipher-when-the-driver-does-AP-MLME.patch
+new file mode 100644
+index 0000000000..79e9749985
+--- /dev/null
++++ b/package/network/services/hostapd/patches/056-AP-write-the-default-management-group-cipher-when-the-driver-does-AP-MLME.patch
+@@ -0,0 +1,99 @@
++From: Daaboulex <39669593+Daaboulex@users.noreply.github.com>
++Subject: [PATCH] AP: write the default management group cipher when the driver does AP MLME
++
++With management frame protection enabled, rsne_write_data() leaves
++out the PMKID Count and the Management Group Cipher Suite when the
++cipher is the default BIP-CMAC-128. Broadcom FullMAC firmware driven
++by brcmfmac, which does the AP MLME itself, builds the beacon and probe
++response RSNE on its own and always writes that field, so the RSNE
++hostapd sends in message 3 of the 4-way handshake differs from the one
++in the beacon, and stations abort with reason 17 (IE in 4-way handshake
++differs).
++
++Write the field for BIP-CMAC-128 as well in the AP's own RSNE when the
++driver does not leave the AP MLME to hostapd (no
++WPA_DRIVER_FLAGS_AP_MLME). Drivers whose beacons hostapd builds keep
++the RSNE they have now. The element stays valid: the field is optional
++for the default cipher, not forbidden.
++
++---
++--- a/src/ap/wpa_auth_ie.c
+++++ b/src/ap/wpa_auth_ie.c
++@@ -123,7 +123,8 @@
++ static u8 * rsne_write_data(u8 *buf, size_t len, u8 *pos, int group,
++ 			    int pairwise, int key_mgmt, u16 rsn_capab,
++ 			    const u8 *pmkid, enum mfp_options mfp,
++-			    int group_mgmt_cipher, bool pqc_enabled)
+++			    int group_mgmt_cipher, bool pqc_enabled,
+++			    bool mgmt_cipher_explicit)
++ {
++ 	int num_suites, res;
++ 	u8 *count;
++@@ -349,7 +350,8 @@
++ 
++ 
++ 	if (mfp != NO_MGMT_FRAME_PROTECTION &&
++-	    group_mgmt_cipher != WPA_CIPHER_AES_128_CMAC) {
+++	    (mgmt_cipher_explicit ||
+++	     group_mgmt_cipher != WPA_CIPHER_AES_128_CMAC)) {
++ 		if (2 + 4 > buf + len - pos)
++ 			return NULL;
++ 		if (!pmkid) {
++@@ -360,6 +362,9 @@
++ 
++ 		/* Management Group Cipher Suite */
++ 		switch (group_mgmt_cipher) {
+++		case WPA_CIPHER_AES_128_CMAC:
+++			RSN_SELECTOR_PUT(pos, RSN_CIPHER_SUITE_AES_128_CMAC);
+++			break;
++ 		case WPA_CIPHER_BIP_GMAC_128:
++ 			RSN_SELECTOR_PUT(pos, RSN_CIPHER_SUITE_BIP_GMAC_128);
++ 			break;
++@@ -419,7 +424,7 @@
++ 			      conf->rsn_pairwise, conf->wpa_key_mgmt,
++ 			      wpa_own_rsn_capab(conf, conf->ieee80211w), pmkid,
++ 			      conf->ieee80211w, conf->group_mgmt_cipher,
++-			      conf->pqc_enabled);
+++			      conf->pqc_enabled, !conf->ap_mlme);
++ 	if (!pos)
++ 		return -1;
++ 
++@@ -449,7 +454,8 @@
++ 			      conf->rsn_override_key_mgmt,
++ 			      wpa_own_rsn_capab(conf, conf->rsn_override_mfp),
++ 			      NULL, conf->rsn_override_mfp,
++-			      conf->group_mgmt_cipher, conf->pqc_enabled);
+++			      conf->group_mgmt_cipher, conf->pqc_enabled,
+++			      false);
++ 	if (!pos)
++ 		return -1;
++ 
++@@ -479,7 +485,8 @@
++ 			      conf->rsn_override_key_mgmt_2,
++ 			      wpa_own_rsn_capab(conf, conf->rsn_override_mfp_2),
++ 			      NULL, conf->rsn_override_mfp_2,
++-			      conf->group_mgmt_cipher, conf->pqc_enabled);
+++			      conf->group_mgmt_cipher, conf->pqc_enabled,
+++			      false);
++ 	if (!pos)
++ 		return -1;
++ 
++@@ -507,7 +514,8 @@
++ 	pos = rsne_write_data(buf, len, pos, group_cipher,
++ 			      pairwise_cipher, akmp,
++ 			      wpa_own_rsn_capab(conf, conf->ieee80211w),
++-			      pmkid, mfp, group_mgmt_cipher, conf->pqc_enabled);
+++			      pmkid, mfp, group_mgmt_cipher, conf->pqc_enabled,
+++			      false);
++ 	if (!pos)
++ 		return -1;
++ 
++@@ -543,7 +551,7 @@
++ 	}
++ 	pos = rsne_write_data(buf, len, pos, data.group_cipher, pairwise_cipher,
++ 			      akmp, data.capabilities, pmkid, mfp,
++-			      data.mgmt_group_cipher, false);
+++			      data.mgmt_group_cipher, false, false);
++ 	if (!pos)
++ 		return -1;
++ 

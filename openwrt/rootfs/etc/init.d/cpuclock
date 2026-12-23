@@ -1,0 +1,106 @@
+#!/bin/sh /etc/rc.common
+# Run the CPU faster than the 1800 MHz it starts with. Does nothing until a speed is set:
+#
+#   uci set system.cpuclock.mhz=1900; uci commit system; /etc/init.d/cpuclock restart
+#
+# Errors at too high a speed are silent. So /usr/sbin/cpucheck tests the CPU a minute after the start and
+# then every hour, 5 s each. The first wrong result takes 50 MHz off, at once and for good.
+#
+# If the last run did not reach 10 minutes, or left a crash record, the next start takes 50 MHz off too.
+# A clean restart or shutdown does not count, pulling the plug in the first 10 minutes does.
+#
+# What was lowered and why is kept for /usr/sbin/health, until "restart" is run by hand again.
+
+START=95
+STOP=05
+
+TRY=/etc/cpuclock.trying
+NOTE=/etc/cpuclock.lowered
+PSTORE=/sys/fs/pstore
+CHECK=/usr/sbin/cpucheck
+PID=/var/run/cpuclock.pid
+P=/sys/module/bcm4908_cpuclock/parameters
+
+say() { logger -t cpuclock -p "daemon.$1" "$2"; }
+
+# The driver changes the speed only after its own experiments have worked
+apply() {
+	local n
+	# The experiments start from 1800
+	if [ -d "$P" ]; then echo 1800 > "$P/mhz"; else insmod bcm4908_cpuclock || return 1; fi
+	if [ "$1" != 1800 ]; then
+		for n in 1 2 3; do echo $n > "$P/probe" || return 1; done
+	fi
+	echo "$1" > "$P/mhz"
+}
+
+lower() { # MHZ reason
+	mhz=$(($1 - 50))
+	say err "$1 MHz $2: now $mhz"
+	echo "$mhz $1 MHz $2, $(date -u +%F)" > "$NOTE"
+	uci set system.cpuclock.mhz=$mhz
+	uci commit system
+}
+
+watch_results() {
+	local mhz wait=60
+	while :; do
+		sleep $wait
+		wait=3600
+		mhz="$(uci -q get system.cpuclock.mhz)"
+		[ "${mhz:-1800}" -gt 1800 ] || return 0
+		"$CHECK" 5 >/dev/null 2>&1
+		[ $? = 1 ] || continue
+		# Slower first, then write to flash
+		echo $((mhz - 50)) > "$P/mhz"
+		lower "$mhz" "gave a wrong result"
+		wait=60
+	done
+}
+
+start() {
+	local mhz why=""
+	mhz="$(uci -q get system.cpuclock.mhz)"
+	mhz="${mhz:-1800}"
+	if [ "$mhz" -gt 1800 ]; then
+		# crashlog moves the records away later in the same start, so these are new
+		if [ -e "$TRY" ]; then why="stopped within 10 minutes"
+		elif ls "$PSTORE"/dmesg-* >/dev/null 2>&1; then why="ended in a crash"; fi
+		if [ -n "$why" ]; then
+			lower "$mhz" "$why"
+			rm -f "$TRY"
+		fi
+	fi
+	if [ "$mhz" -le 1800 ]; then
+		[ ! -d "$P" ] || apply 1800
+		return 0
+	fi
+	echo "$mhz" > "$TRY"
+	sync
+	if apply "$mhz" 2>/dev/null; then
+		say notice "CPU at $(cat "$P/mhz") MHz"
+		(sleep 600; rm -f "$TRY"; sync) >/dev/null 2>&1 &
+		echo $! > "$PID"
+		watch_results >/dev/null 2>&1 &
+		echo $! >> "$PID"
+	else
+		say err "could not set $mhz MHz: $(cat "$P/probe" 2>/dev/null)"
+		rm -f "$TRY"
+	fi
+}
+
+stop() {
+	# Both: the timer of an earlier speed must not end the watch over the next one
+	[ ! -e "$PID" ] || kill $(cat "$PID") 2>/dev/null
+	rm -f "$TRY" "$PID"
+	sync
+}
+
+# By hand, after a speed was set: the old note no longer applies
+restart() {
+	trap '' TERM
+	stop
+	trap - TERM
+	rm -f "$NOTE"
+	start
+}

@@ -1,0 +1,262 @@
+diff --git a/target/linux/bcm4908/config-6.18 b/target/linux/bcm4908/config-6.18
+index f895203901..00799a917c 100644
+--- a/target/linux/bcm4908/config-6.18
++++ b/target/linux/bcm4908/config-6.18
+@@ -40,6 +40,7 @@ CONFIG_ARM_PSCI_FW=y
+ CONFIG_AUDIT_ARCH_COMPAT_GENERIC=y
+ CONFIG_B53=y
+ CONFIG_BCM4908_ENET=y
++CONFIG_BCM4908_THERMAL=y
+ CONFIG_BCM7038_WDT=y
+ CONFIG_BCM7038_WDT_SUBSYS_INITCALL=y
+ CONFIG_BCM7XXX_PHY=y
+@@ -140,6 +141,7 @@ CONFIG_HAS_DMA=y
+ CONFIG_HAS_IOMEM=y
+ CONFIG_HAS_IOPORT=y
+ CONFIG_HAS_IOPORT_MAP=y
++CONFIG_HWMON=y
+ CONFIG_HW_RANDOM=y
+ CONFIG_HW_RANDOM_IPROC_RNG200=y
+ CONFIG_HZ_PERIODIC=y
+@@ -282,6 +284,12 @@ CONFIG_SPLIT_PTE_PTLOCKS=y
+ CONFIG_SWIOTLB=y
+ CONFIG_SWPHY=y
+ CONFIG_SYSCTL_EXCEPTION_TRACE=y
++CONFIG_THERMAL=y
++CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y
++CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS=0
++CONFIG_THERMAL_GOV_STEP_WISE=y
++CONFIG_THERMAL_HWMON=y
++CONFIG_THERMAL_OF=y
+ CONFIG_THREAD_INFO_IN_TASK=y
+ CONFIG_TICK_CPU_ACCOUNTING=y
+ CONFIG_TIMER_OF=y
+diff --git a/target/linux/bcm4908/patches-6.18/318-arm64-dts-broadcom-bcmbca-bcm4908-add-the-cpu-thermal-sensor.patch b/target/linux/bcm4908/patches-6.18/318-arm64-dts-broadcom-bcmbca-bcm4908-add-the-cpu-thermal-sensor.patch
+new file mode 100644
+index 0000000000..54973028c8
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/318-arm64-dts-broadcom-bcmbca-bcm4908-add-the-cpu-thermal-sensor.patch
+@@ -0,0 +1,41 @@
++From: Daaboulex <39669593+Daaboulex@users.noreply.github.com>
++Subject: [PATCH] arm64: dts: broadcom: bcmbca: bcm4908: add the CPU thermal sensor
++
++The CPU cluster's thermal throttle unit sits at 0x1a0 in the BIU
++control block of the URB register block at 0x81060000. Describe the
++URB block as a bus with the unit in it, and give the sensor a
++cpu-thermal zone. The zone has no trip points: the vendor driver's
++throttling and shutdown temperatures are not documented for this SoC,
++and a trip without a cooling device would act on one misread value.
++
++---
++--- a/arch/arm64/boot/dts/broadcom/bcmbca/bcm4908.dtsi
+++++ b/arch/arm64/boot/dts/broadcom/bcmbca/bcm4908.dtsi
++@@ -94,6 +94,27 @@
++ 		};
++ 	};
++ 
+++	bus@81060000 {
+++		compatible = "simple-bus";
+++		#address-cells = <1>;
+++		#size-cells = <1>;
+++		ranges = <0x00 0x00 0x81060000 0x4000>;
+++
+++		cpu_thermal_sensor: thermal-sensor@21a0 {
+++			compatible = "brcm,bcm4908-thermal";
+++			reg = <0x21a0 0x18>;
+++			#thermal-sensor-cells = <0>;
+++		};
+++	};
+++
+++	thermal-zones {
+++		cpu-thermal {
+++			polling-delay-passive = <0>;
+++			polling-delay = <0>;
+++			thermal-sensors = <&cpu_thermal_sensor>;
+++		};
+++	};
+++
++ 	timer {
++ 		compatible = "arm,armv8-timer";
++ 		interrupts = <GIC_PPI 13 (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
+diff --git a/target/linux/bcm4908/patches-6.18/814-dt-bindings-thermal-add-brcm-bcm4908-thermal.patch b/target/linux/bcm4908/patches-6.18/814-dt-bindings-thermal-add-brcm-bcm4908-thermal.patch
+new file mode 100644
+index 0000000000..64194b4065
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/814-dt-bindings-thermal-add-brcm-bcm4908-thermal.patch
+@@ -0,0 +1,54 @@
++From: Daaboulex <39669593+Daaboulex@users.noreply.github.com>
++Subject: [PATCH] dt-bindings: thermal: add brcm,bcm4908-thermal
++
++The CPU cluster of the BCM4908 family has a thermal throttle unit in
++the BIU control block of its URB register block: a temperature register
++followed by its interrupt and threshold registers. Describe the unit as
++a thermal sensor.
++
++---
++--- /dev/null
+++++ b/Documentation/devicetree/bindings/thermal/brcm,bcm4908-thermal.yaml
++@@ -0,0 +1,42 @@
+++# SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+++%YAML 1.2
+++---
+++$id: http://devicetree.org/schemas/thermal/brcm,bcm4908-thermal.yaml#
+++$schema: http://devicetree.org/meta-schemas/core.yaml#
+++
+++title: Broadcom BCM4908 thermal sensor
+++
+++maintainers:
+++  - Daaboulex <39669593+Daaboulex@users.noreply.github.com>
+++
+++description:
+++  Thermal throttle unit of the CPU cluster in Broadcom BCM4908 family
+++  SoCs, in the BIU control block of the URB register block. Its first
+++  register holds the temperature reading.
+++
+++allOf:
+++  - $ref: thermal-sensor.yaml#
+++
+++properties:
+++  compatible:
+++    const: brcm,bcm4908-thermal
+++
+++  reg:
+++    maxItems: 1
+++
+++  "#thermal-sensor-cells":
+++    const: 0
+++
+++required:
+++  - compatible
+++  - reg
+++
+++unevaluatedProperties: false
+++
+++examples:
+++  - |
+++    thermal-sensor@21a0 {
+++        compatible = "brcm,bcm4908-thermal";
+++        reg = <0x21a0 0x18>;
+++        #thermal-sensor-cells = <0>;
+++    };
+diff --git a/target/linux/bcm4908/patches-6.18/815-thermal-broadcom-add-a-bcm4908-thermal-sensor-driver.patch b/target/linux/bcm4908/patches-6.18/815-thermal-broadcom-add-a-bcm4908-thermal-sensor-driver.patch
+new file mode 100644
+index 0000000000..b96ace4593
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/815-thermal-broadcom-add-a-bcm4908-thermal-sensor-driver.patch
+@@ -0,0 +1,116 @@
++From: Daaboulex <39669593+Daaboulex@users.noreply.github.com>
++Subject: [PATCH] thermal: broadcom: add a BCM4908 thermal sensor driver
++
++The sensor's reading is the low 10 bits of the first register of the
++CPU cluster's thermal throttle unit, therm_throttle_temp at 0x810621a0
++in Broadcom's register map. Broadcom's GPL thermal driver in vendor
++firmware for these SoCs reads those bits and converts them to
++millidegrees Celsius as (4133500 - 4906 * raw) / 10. Register it as a
++thermal zone sensor with the same conversion, and add the zone to hwmon
++as the other Broadcom thermal drivers do.
++
++Nothing in Broadcom's sources gives the register a valid flag: on the
++unit bits 10 to 30 read zero and bit 31 reads one in every sample, and
++the vendor driver masks them off, so the driver does too.
++
++---
++--- a/drivers/thermal/broadcom/Kconfig
+++++ b/drivers/thermal/broadcom/Kconfig
++@@ -14,6 +14,17 @@ config BCM2835_THERMAL
++ 	help
++ 	  Support for thermal sensors on Broadcom bcm2835 SoCs.
++ 
+++config BCM4908_THERMAL
+++	tristate "Thermal sensor on BCM4908 family SoCs"
+++	depends on ARCH_BCMBCA || COMPILE_TEST
+++	depends on HAS_IOMEM
+++	depends on THERMAL_OF
+++	help
+++	  Support for the temperature sensor of the CPU cluster in Broadcom
+++	  BCM4908 family SoCs. The driver registers it as a thermal zone
+++	  sensor, which THERMAL_HWMON also shows as a hwmon device, so the
+++	  CPU temperature can be read from either.
+++
++ config BRCMSTB_THERMAL
++ 	tristate "Broadcom STB AVS TMON thermal driver"
++ 	depends on ARCH_BRCMSTB || COMPILE_TEST
++--- a/drivers/thermal/broadcom/Makefile
+++++ b/drivers/thermal/broadcom/Makefile
++@@ -1,6 +1,7 @@
++ # SPDX-License-Identifier: GPL-2.0-only
++ obj-$(CONFIG_BCM2711_THERMAL)		+= bcm2711_thermal.o
++ obj-$(CONFIG_BCM2835_THERMAL)		+= bcm2835_thermal.o
+++obj-$(CONFIG_BCM4908_THERMAL)		+= bcm4908_thermal.o
++ obj-$(CONFIG_BRCMSTB_THERMAL)		+= brcmstb_thermal.o
++ obj-$(CONFIG_BCM_NS_THERMAL)		+= ns-thermal.o
++ obj-$(CONFIG_BCM_SR_THERMAL)		+= sr-thermal.o
++--- /dev/null
+++++ b/drivers/thermal/broadcom/bcm4908_thermal.c
++@@ -0,0 +1,67 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++
+++#include <linux/bitfield.h>
+++#include <linux/bits.h>
+++#include <linux/err.h>
+++#include <linux/io.h>
+++#include <linux/mod_devicetable.h>
+++#include <linux/module.h>
+++#include <linux/platform_device.h>
+++#include <linux/thermal.h>
+++
+++#include "../thermal_hwmon.h"
+++
+++#define BCM4908_THERMAL_RAW		GENMASK(9, 0)
+++#define BCM4908_THERMAL_OFFSET_DECI_MC	4133500
+++#define BCM4908_THERMAL_SLOPE_DECI_MC	4906
+++
+++static int bcm4908_thermal_get_temp(struct thermal_zone_device *tz, int *temp)
+++{
+++	void __iomem *reg = thermal_zone_device_priv(tz);
+++	int raw = FIELD_GET(BCM4908_THERMAL_RAW, readl(reg));
+++
+++	*temp = (BCM4908_THERMAL_OFFSET_DECI_MC - BCM4908_THERMAL_SLOPE_DECI_MC * raw) / 10;
+++	return 0;
+++}
+++
+++static const struct thermal_zone_device_ops bcm4908_thermal_ops = {
+++	.get_temp = bcm4908_thermal_get_temp,
+++};
+++
+++static int bcm4908_thermal_probe(struct platform_device *pdev)
+++{
+++	struct device *dev = &pdev->dev;
+++	struct thermal_zone_device *tz;
+++	void __iomem *reg;
+++
+++	reg = devm_platform_ioremap_resource(pdev, 0);
+++	if (IS_ERR(reg))
+++		return PTR_ERR(reg);
+++
+++	tz = devm_thermal_of_zone_register(dev, 0, reg, &bcm4908_thermal_ops);
+++	if (IS_ERR(tz))
+++		return dev_err_probe(dev, PTR_ERR(tz), "failed to register the thermal zone\n");
+++
+++	if (devm_thermal_add_hwmon_sysfs(dev, tz))
+++		dev_warn(dev, "failed to add hwmon sysfs attributes\n");
+++
+++	return 0;
+++}
+++
+++static const struct of_device_id bcm4908_thermal_of_match[] = {
+++	{ .compatible = "brcm,bcm4908-thermal" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, bcm4908_thermal_of_match);
+++
+++static struct platform_driver bcm4908_thermal_driver = {
+++	.probe = bcm4908_thermal_probe,
+++	.driver = {
+++		.name = "bcm4908-thermal",
+++		.of_match_table = bcm4908_thermal_of_match,
+++	},
+++};
+++module_platform_driver(bcm4908_thermal_driver);
+++
+++MODULE_DESCRIPTION("Broadcom BCM4908 thermal sensor driver");
+++MODULE_LICENSE("GPL");

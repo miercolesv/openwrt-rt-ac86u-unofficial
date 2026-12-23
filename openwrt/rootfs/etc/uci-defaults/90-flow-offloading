@@ -1,0 +1,7 @@
+# Software flow offloading for a new or reset router. A choice already made stays as it is.
+# Traffic shaping (SQM) does not see offloaded traffic: turn this off to use it.
+[ -n "$(uci -q get firewall.@defaults[0].flow_offloading)" ] || {
+	uci -q set firewall.@defaults[0].flow_offloading=1
+	uci -q commit firewall
+}
+exit 0

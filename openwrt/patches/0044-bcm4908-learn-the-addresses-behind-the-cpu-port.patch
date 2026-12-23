@@ -1,0 +1,36 @@
+diff --git a/target/linux/bcm4908/patches-6.18/712-net-dsa-bcm_sf2-learn-the-addresses-behind-the-cpu-port.patch b/target/linux/bcm4908/patches-6.18/712-net-dsa-bcm_sf2-learn-the-addresses-behind-the-cpu-port.patch
+new file mode 100644
+index 0000000000..9521ea973a
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/712-net-dsa-bcm_sf2-learn-the-addresses-behind-the-cpu-port.patch
+@@ -0,0 +1,30 @@
++From: rt-ac86u-openwrt <builder@localhost>
++Subject: [PATCH] net: dsa: bcm_sf2: learn the addresses behind the CPU port
++
++b53 keeps learning off on the CPU port, and nothing else tells the switch
++which addresses are behind it. When a client moves from a switch port to
++an access point bridged with it, the switch keeps forwarding the client's
++frames to the port it last saw it on until that entry ages out, so frames
++from a neighbour port never reach the CPU and the client has no network.
++
++Let DSA install the addresses the bridge learned on other interfaces as
++entries towards the CPU port, as mt7530 and others do. port_fdb_add()
++takes the CPU port as it is, and the entries use VID 0 on a bridge without
++VLAN filtering, the VID the ports learn with.
++
++---
++--- a/drivers/net/dsa/bcm_sf2.c
+++++ b/drivers/net/dsa/bcm_sf2.c
++@@ -1438,6 +1438,12 @@
++ 	/* Advertise the 8 egress queues */
++ 	ds->num_tx_queues = SF2_NUM_EGRESS_QUEUES;
++ 
+++	/* The CPU port does not learn, so take the addresses behind it from
+++	 * the bridge. Without them a station that moves from a switch port to
+++	 * Wi-Fi stays bound to the old port until the entry ages out.
+++	 */
+++	ds->assisted_learning_on_cpu_port = true;
+++
++ 	dev_set_drvdata(&pdev->dev, priv);
++ 
++ 	spin_lock_init(&priv->indir_lock);

@@ -1,0 +1,11 @@
+# Made by the scripts
+/out/
+__pycache__/
+
+# Firmware does not belong here
+*.bin
+*.w
+*.zip
+
+# Backups of a router: calibration, addresses, passwords
+backup/

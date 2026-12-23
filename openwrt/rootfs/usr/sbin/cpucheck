@@ -1,0 +1,25 @@
+#!/bin/sh
+# Does the CPU still calculate correctly? Three workers pack, unpack and add up the same data for a few
+# seconds at the lowest priority. Ends with 1 at the first wrong result.
+#
+#   cpucheck [SECONDS]     default 5
+#
+# A CPU that runs too fast shows as a wrong result, without a hang or a message.
+SEC="${1:-5}"
+D="/tmp/cpucheck.$$"
+mkdir -p "$D" || exit 2
+trap 'touch "$D/stop"; wait; rm -rf "$D"' EXIT
+trap 'exit 2' INT TERM HUP
+data() { cat /bin/busybox /lib/libc.so /lib/modules/*/brcmfmac.ko 2>/dev/null; }
+good="$(data | sha256sum)"
+end=$(($(cut -d. -f1 /proc/uptime) + SEC))
+for w in 1 2 3; do
+	while [ ! -e "$D/stop" ] && [ "$(cut -d. -f1 /proc/uptime)" -lt $end ]; do
+		if [ "$(data | nice -n 19 gzip -c | nice -n 19 gunzip -c | sha256sum)" = "$good" ]; then echo ok >> "$D/ok.$w"
+		else touch "$D/bad" "$D/stop"; fi
+	done &
+done
+wait
+n="$(cat "$D"/ok.* 2>/dev/null | wc -l)"
+if [ -e "$D/bad" ]; then echo "WRONG RESULT after $n good ones"; exit 1; fi
+echo "$n checks, all correct"

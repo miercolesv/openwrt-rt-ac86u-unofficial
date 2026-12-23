@@ -1,0 +1,48 @@
+diff --git a/package/kernel/mac80211/patches/brcm/897-wifi-brcmfmac-bca-take-the-auth-event-from-the-common-code.patch b/package/kernel/mac80211/patches/brcm/897-wifi-brcmfmac-bca-take-the-auth-event-from-the-common-code.patch
+new file mode 100644
+index 0000000000..0fef6a675a
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/897-wifi-brcmfmac-bca-take-the-auth-event-from-the-common-code.patch
+@@ -0,0 +1,42 @@
++From: rt-ac86u-openwrt <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: bca: take the auth event from the common code
++
++An event has one handler, and brcmf_fweh_register() refuses a second one.
++"Add generic external SAE authentication support" registers BRCMF_E_AUTH
++in the common code, before the vendor layer registers its own events, so
++the handler that passes an SAE frame of a station up to hostapd was
++refused with "event code already registered". An access point on BCA
++firmware then beacons WPA3 but no station can authenticate with it.
++
++Drop the common handler first. It does nothing on an access point, and
++its station part speaks the assoc_mgr_cmd interface of other firmware.
++The vendor layer can be a module of its own, so export the function.
++
++---
++diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bca/core.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bca/core.c
++index b4ac4ff..e525645 100644
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bca/core.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bca/core.c
++@@ -162,6 +162,10 @@ static s32 brcmf_bca_notify_assoc(struct brcmf_if *ifp,
++ 
++ static void brcmf_bca_register_event_handlers(struct brcmf_pub *drvr)
++ {
+++	/* The common code registers this event for a station's external SAE
+++	 * before the vendor layer runs, and an event has only one handler.
+++	 */
+++	brcmf_fweh_unregister(drvr, BRCMF_E_AUTH);
++ 	brcmf_fweh_register(drvr, BRCMF_E_AUTH, brcmf_bca_notify_auth);
++ 	brcmf_fweh_register(drvr, BRCMF_E_ASSOC, brcmf_bca_notify_assoc);
++ 	brcmf_fweh_register(drvr, BRCMF_E_REASSOC, brcmf_bca_notify_assoc);
++diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c
++index 1cff4ba..f443ee6 100644
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/fweh.c
++@@ -429,6 +429,7 @@ void brcmf_fweh_unregister(struct brcmf_pub *drvr,
++ 	brcmf_fweh_map_event_code(drvr->fweh, code, &evt_handler_idx);
++ 	drvr->fweh->evt_handler[evt_handler_idx] = NULL;
++ }
+++BRCMF_EXPORT_SYMBOL_GPL(brcmf_fweh_unregister);
++ 
++ /**
++  * brcmf_fweh_activate_events() - enables firmware events registered.
