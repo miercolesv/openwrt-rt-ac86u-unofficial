@@ -10,7 +10,9 @@ What this release changes against the last test build:
 
 - The `health` command is new.
 - The version of the port is shown in the system.
-- When the clock was lowered after an error, a note says so.
+- SQM is set to the `wan` port. It is still off.
+- `one-disk setup` can no longer be stopped with Ctrl-C while it starts the update.
+- The service that lowers the clock leaves a note that says why, and it stops and restarts more cleanly. Tested in simulation only.
 - The CPU runs at 1800 MHz unless you change it. The last test build came with 1950 by default, and the test router was set to 2000.
 - A search for the highest clock and a check for files of older test builds were removed.
 
@@ -71,7 +73,7 @@ Both cores packed and unpacked data and compared the result.
 
 | Clock | Result |
 |---|---|
-| 1850 to 2000 MHz | 10 s each, no error, at most 73 °C. |
+| 1850 to 2000 MHz | 10 s each, no error, at most 73 °C |
 | 2050 MHz | 30 s without an error, 78 °C |
 | 2100 MHz | 10 s without an error, but a **wrong result after 25 s** in a longer test |
 | 2150 MHz | A wrong result within 10 s |
@@ -85,7 +87,7 @@ An emulator runs the unchanged system and update tools of the real image, with a
 four bad blocks. The kernel is the same version with the emulator's console added. There are no radios, no switch, no bootloader and no real
 flash driver.
 
-The last test build passed all of these on 23 December 2026:
+The last test build passed all of these on 23 December 2026, and so did a first build of this release:
 
 - First install next to the ASUS firmware, then one disk
 - Update from an older build
@@ -96,10 +98,12 @@ The last test build passed all of these on 23 December 2026:
 - Rescue upload to either firmware slot, then one disk again
 - Refusal of an older image that could not start with one disk
 
-**This release has not been through it yet.**
+After that first build, `health`, `cpucheck`, `one-disk`, the service that lowers the clock, and the SQM setting were changed once more.
+**The final image has not been through it yet.**
 
-The `health` command and the service that lowers the CPU clock were tested on a computer with stand-ins for the router's parts. All cases
-passed. You can repeat that with `tests/run.sh`, see [build.md](build.md#check-the-result).
+`health` ran there too and reported only the two missing radios. What it says in other states, and the service that lowers the CPU clock,
+were tested on a computer with stand-ins for the router's parts. All cases passed. You can repeat that with `tests/run.sh`, see
+[build.md](build.md#check-the-result).
 
 ## Not tested
 
@@ -113,7 +117,8 @@ passed. You can repeat that with `tests/run.sh`, see [build.md](build.md#check-t
   OpenWrt first ran on this router.
 - Rescue upload with the one-disk layout on a real router.
 - Power cut during an update on a real router, and a start from the spare copy of the rescue mode.
-- `backup.sh` on a real router with ASUS firmware.
+- `backup.sh` and `update.sh` on a real router.
+- The list of installed packages (`sysupgrade -k`), and the factory reset from the failsafe mode.
 
 **Wi-Fi**
 

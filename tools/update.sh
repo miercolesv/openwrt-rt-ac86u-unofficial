@@ -76,7 +76,10 @@ check_download() {
 	list="$(dirname "$IMG")/SHA256SUMS"
 	[ -f "$list" ] || return 0
 	want="$(awk -v n="$(basename "$IMG")" '$2 == n || $2 == "*" n { print $1; exit }' "$list")"
-	[ -z "$want" ] || [ "$want" = "$sum" ] || die "$IMG does not match SHA256SUMS. Download both again. Nothing was changed."
+	# Browsers rename a second download, so an unlisted name counts as good only if its checksum is listed
+	[ -n "$want" ] || want="$(awk -v s="$sum" '$1 == s { print $1; exit }' "$list")"
+	[ "$want" = "$sum" ] || die "$IMG does not match $list. Nothing was changed." \
+		"Delete both, also older ones, and download them again. For an image from elsewhere, move SHA256SUMS away."
 }
 
 # Is the flash still in the plain layout, and is the router well enough to change it?
@@ -175,10 +178,16 @@ check_download
 [ -z "$MODE" ] || check_plain
 before="$(r cat /etc/port-version 2>/dev/null)"
 send
-if [ -z "$MODE" ]; then install "sysupgrade $NEW"; else install "one-disk setup $NEW"; fi
+if [ -z "$MODE" ]; then install "sysupgrade -k $NEW"; else install "one-disk setup $NEW"; fi
 check; result=$?
 now="$(r cat /etc/port-version 2>/dev/null)"
-[ -z "$now" ] || [ "$now" != "$before" ] || echo "The version is the same as before, $now. That is right only if the image has this version."
+if [ -n "$now" ] && [ "$now" = "$before" ]; then
+	case "$(basename "$IMG")" in
+	*"$now.bin" | *"$now ("*) echo "This image has the same version as the system before, $now." ;;
+	openwrt-unofficial-rt-ac86u-*) echo "The version is still $now, so the new image was NOT installed. Run this again."; result=1 ;;
+	*) echo "WARNING: the version is the same as before, $now. If the image has another one, it was NOT installed." ;;
+	esac
+fi
 if [ -n "$MODE" ]; then
 	disk="$(r one-disk 2>&1)"
 	echo "$disk"

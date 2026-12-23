@@ -16,8 +16,8 @@ In LuCI, open Network > Firewall. Under Routing/NAT Offloading, set Flow offload
 Open Network > SQM QoS.
 
 1. **Interface name**: `wan` is set already. If your provider needs a login (PPPoE), choose `pppoe-wan`.
-2. **Download and upload speed**: replace the numbers there, they are only examples. Enter about 90 % of what you measure without SQM. The unit is kbit/s, so 400 Mbit/s at 90 % is `360000`.
-   `0` leaves a direction alone.
+2. **Download and upload speed**: replace the numbers there, they are only examples. Enter about 90 % of what you measure without
+   SQM. The unit is kbit/s, so 400 Mbit/s at 90 % is `360000`. `0` leaves a direction alone.
 3. Tick **Enable this SQM instance**, then Save & Apply.
 
 ## Is it worth it?

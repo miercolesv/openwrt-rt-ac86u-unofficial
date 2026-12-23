@@ -1,6 +1,7 @@
 # Install OpenWrt
 
-About 20 minutes. Read the page once before you start, because you will be offline for a part of it.
+About 20 minutes (estimate). You will be offline from step 3 to step 6. Read the page once before you start, and keep it and
+[When something goes wrong](recovery.md) open on a phone with mobile data, or print them.
 
 > [!CAUTION]
 > - The rescue mode is the **Reset** button. **Never hold WPS while you turn the router on.** According to the bootloader's code, that erases
@@ -18,10 +19,11 @@ About 20 minutes. Read the page once before you start, because you will be offli
 
 - A computer with a network port and a cable. The commands are for the Terminal on macOS or Linux. There is a
   [hint for Windows](#windows), not tested.
-- These four files from the Releases page of this repository, all in your Downloads folder:
+- These four files from the [Releases page](../../../releases), all in your Downloads folder:
   `openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin`, `SHA256SUMS`, `backup.sh` and `update.sh`.
 - The login of your internet provider, if it needs one. The settings of the ASUS firmware are not taken over.
-- For the way back: the ASUS firmware for the RT-AC86U, a file that ends in `.w`. Download it now, while you are online.
+- For the way back: the ASUS firmware for the RT-AC86U, from the ASUS support page. If it is a zip file, unpack it and keep the file that ends
+  in `.w`.
 
 On Linux, install the program for the upload now too. On Debian or Ubuntu:
 
@@ -43,23 +45,28 @@ On Linux:
 cd ~/Downloads && sha256sum -c SHA256SUMS
 ```
 
-The line with the image must end in `OK`. If not, download the file again.
+The line with the image must end in `OK`. If not, delete the image and `SHA256SUMS` and download both again. Their names must not have a
+`(1)` or similar added.
 
 ## 2. Back up the router
 
 Each router has its own radio calibration, measured in the factory. This copies it to your computer, with the rest of the flash.
 
 1. In the ASUS or Merlin web page, open Administration > System and set Enable SSH to **LAN only**.
-2. Run this with the user name and address of your router:
+2. Run this. In place of `admin`, put the user name for the router's web page, and in place of `192.168.50.1` the address of that page:
 
 ```bash
 cd ~/Downloads && bash backup.sh admin@192.168.50.1
 ```
 
-Go on only if the last line says `nvram and data are verified`. If you see `NOT SAFE TO INSTALL YET`, run it again.
+The first time, the Terminal asks whether you want to continue connecting. Type `yes`. Then enter the password of the router's web page.
+Nothing is shown while you type.
 
-The copy is in the folder `backup`. Keep it private: it contains passwords and addresses. There is no guide for writing it back, but without
-the copy there would be nothing to write back.
+It reads everything twice, so it takes a while. Lines with `CHANGED WHILE READING` are normal for parts that are in use. **Go on only if the
+last line says `nvram and data are verified`.** If you see `NOT SAFE TO INSTALL YET`, run it again.
+
+The copy is in the folder `backup` in your Downloads folder. Keep it private: it contains passwords and addresses. There is no guide for
+writing it back, but without the copy there would be nothing to write back.
 
 The script has been tested with a simulated router only, not with a real one yet.
 
@@ -105,7 +112,7 @@ The macOS way was used on the real router. The Linux command was tried with a te
 
 1. **Wait 2 minutes.** The router is still writing, and there is nothing to see.
 2. Turn it off and on, **without holding a button**.
-3. Set the network of the computer back to automatic (DHCP).
+3. Set the network of the computer back to automatic (DHCP). If you turned off its firewall, turn it on again.
 
 After about a minute, http://192.168.1.1 opens the login page.
 
@@ -119,16 +126,24 @@ After about a minute, http://192.168.1.1 opens the login page.
 
    ![Router Password page with two fields and Save](images/password.png)
 
-3. Plug the WAN cable in again.
+3. Plug the WAN cable in again. Keep the computer on the cable, with its Wi-Fi off, until the full storage is unlocked.
 
 If your provider hands out the address by itself (DHCP), the internet works now. If it needs a login, enter it under Network > Interfaces,
 at `wan`.
 
-If the internet does not work and the router is behind another one, both may use `192.168.1.1`. Then give this one another address, for
-example `192.168.2.1`, under Network > Interfaces, at `lan`. Use that address in all the other guides.
+**Behind another router**, both may use `192.168.1.1`, and then the internet does not work. Give this one another address, for example
+`192.168.2.1`:
 
-If the Terminal later says that the host identification has changed, that is because the router is new to your computer. This forgets the
-old one:
+1. Network > Interfaces, Edit at `lan`, change the IPv4 address, Save, then Save & Apply. If LuCI warns about the connection, click Apply
+   checked.
+2. Unplug the network cable from the computer, plug it in again and open http://192.168.2.1. After 90 seconds without that, LuCI takes the
+   change back.
+
+Use the new address in the other guides, and write `HOST=root@192.168.2.1 bash update.sh ...` for the script. Only the rescue mode always
+stays at `192.168.1.1`.
+
+If the Terminal later says that the host identification has changed, that is because of the new system on the router. This forgets the old
+one:
 
 ```bash
 ssh-keygen -R 192.168.1.1

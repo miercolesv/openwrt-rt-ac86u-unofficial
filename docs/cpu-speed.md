@@ -16,7 +16,7 @@ high, so expect less.
 
 | Speed | Result |
 |---|---|
-| 2000 MHz | the everyday speed of the test router since 23 December 2026 |
+| 2000 MHz | no error in 10 seconds. In use on the test router since 23 December 2026, not proven over a longer time |
 | 2050 MHz | no error in 30 seconds |
 | 2100 MHz | wrong result after 25 seconds |
 
@@ -39,7 +39,9 @@ ssh root@192.168.1.1 cpucheck 60
 ```
 
 - `all correct`: go on.
-- `WRONG RESULT`, or the router freezes: this is too fast.
+- `WRONG RESULT`: this is too fast.
+- The router freezes: this is too fast too. Turn it off and on, and set a lower speed right away. Otherwise it goes on with almost the same
+  speed, or the same.
 
 **4.** See whether the speed is really set, and how warm the router is:
 

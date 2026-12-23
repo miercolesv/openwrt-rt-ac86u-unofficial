@@ -8,7 +8,8 @@ You need this page only if you want your own image or want to change something. 
 - Ubuntu or Debian, on a computer, in a virtual machine or in WSL2.
 - 30 GB of free space on the Linux machine's own disk.
 - A normal user who may use `sudo`. OpenWrt refuses to build as root.
-- One to three hours for the first build (estimate). Later builds take less, because only what changed is built again.
+- On a PC, the script installs `gcc-multilib`. That removes Ubuntu's cross compilers for other processors, if you have them.
+- About 50 minutes for the first build on GitHub's computers (measured). Your own may take longer. Later builds take less, because only what changed is built again.
 
 ## Build on Ubuntu
 
@@ -110,7 +111,8 @@ scripts/build.sh -f ~/Downloads/FW_RT-AC86U_300438652334.zip
 | `openwrt/rootfs` | Files that go into the router's system as they are |
 | `openwrt/config` | Which packages are built in, and the versions of the feeds |
 
-Files in the last three folders can be edited directly. Then run the build again.
+Files in the last three folders can be edited directly. Give your image a version of its own in the file [VERSION](../VERSION), for example
+`v0.9.0-beta.1-mine`, so that `health` and LuCI do not show it as the release. Then run the build again.
 
 > [!WARNING]
 > Never replace or change `cferam.000`. The rescue mode is in that file, and without it a router that does not start cannot be repaired
@@ -173,18 +175,20 @@ scripts/compare-images.py OLD.bin NEW.bin
 
 Both take their helper programs from `~/openwrt-rt-ac86u`. If you built elsewhere, add that folder at the end.
 
-This runs the tests of the scripts and services on your computer, without a router, in about a minute. They need `busybox`:
+This runs the tests of the scripts and services on your computer, without a router, in about half a minute. They need `busybox`,
+`dash` and `gcc`:
 
 ```bash
-sudo apt-get install -y busybox
+sudo apt-get install -y busybox dash gcc
 ```
 
 ```bash
 tests/run.sh
 ```
 
-If you changed the flash layout, the start or the updates, also use the virtual router in [tests/vm](../tests/vm). It runs the real image in
-an emulator, with a piece of memory as flash, and tries updates, resets and interrupted updates. How to use it is at the top of its scripts.
+If you changed the flash layout, the start or the updates, also use the [virtual router](../tests/vm/README.md). It runs the real
+image in an emulator, with a piece of memory as flash, and tries updates, resets and interrupted updates.
 
 A build that passes all this can still fail on the real router: the virtual one has no radios, no network switch and no bootloader. Before
-you install your image, read [recovery.md](recovery.md) and have the rescue mode ready. Then go on with [update.md](update.md).
+you install your image, read [recovery.md](recovery.md) and have the rescue mode ready. Then go on with [update.md](update.md), or with
+[install.md](install.md) if the router still runs the ASUS firmware.

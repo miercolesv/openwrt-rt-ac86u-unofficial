@@ -30,9 +30,13 @@ It changes nothing and shows no names, addresses or passwords.
 |---|---|
 | `Not ready yet` | Wait a minute and ask again |
 | `2.4 GHz is not on` or `5 GHz is not on` | Check channel and country in LuCI. If you changed nothing, restart the router |
+| `radio ... was not found` | Turn the router off and on. If it comes back, report it with this output |
 | `failures since the start` | Restart the router. If it comes back, report it with this output |
 | `CPU at ... because ...` | A too high speed was lowered, see [CPU speed](cpu-speed.md#what-watches-over-it) |
+| `CPU at ... MHz, not ... as set` | The speed could not be set. [Set it again, or go back to 1800](cpu-speed.md) |
+| `CPU at ... MHz, faster than the ... set` | A speed was saved but not applied. Run the command it names |
 | `... C is hot` | Give it more air, and set the CPU to 1800 MHz |
+| `only ... MB of memory free` | Restart the router. If it comes back, remove packages you added |
 | `settings are kept in memory only` | [Damaged disk](#4-damaged-disk) |
 | `the start did not finish` | Save your settings (LuCI, Generate archive), then restart. They may be lost |
 | `no spare copy of the rescue mode` | The router works. But if an update is cut off, there may be no rescue mode left to repair it |
@@ -66,9 +70,11 @@ go. Pressed only briefly, it restarts the router.
 2. Turn the router off and on. As soon as the power LED starts to blink, tap the **LED button** about twice a second, for 10 seconds.
 3. Log in with `ssh root@192.168.1.1`, without a password. If the computer warns about a changed host identification, run
    `ssh-keygen -R 192.168.1.1` first.
-4. Erase the settings with `factoryreset -y -r`.
+4. Erase the settings with `factoryreset -y -r`. The router restarts.
+5. Set the computer back to automatic (DHCP).
 
-The Reset button and the failsafe mode are described by the author of the base port and were tested there, not here.
+The Reset button and the failsafe mode are described by the author of the base port and were tested there, not here. Step 4 has not been
+tested in the failsafe mode. If it does not work, use the [rescue mode](#5-rescue-mode).
 
 ## 4. Damaged disk
 
@@ -79,7 +85,8 @@ This shows it:
 ssh root@192.168.1.1 one-disk
 ```
 
-If it says `Set up, but NOT IN USE`, install the image again. That makes a new, empty disk. If your computer warns about a changed host identification, run `ssh-keygen -R 192.168.1.1` first.
+If it says `Set up, but NOT IN USE`, install the image again. That makes a new, empty disk. If your computer
+warns about a changed host identification, run `ssh-keygen -R 192.168.1.1` first.
 
 ```bash
 cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin root@192.168.1.1:/tmp/fw.bin
@@ -123,7 +130,8 @@ cd ~/Downloads && tftp -v -m binary 192.168.1.1 -c put FIRMWARE.w
 ```
 
 4. The upload takes 3 to 4 minutes. Then **wait 2 minutes and turn the router off and on**.
-5. Give it time. The first start of the ASUS firmware can take several minutes.
+5. Set the computer back to automatic (DHCP) and give the router time. The first start of the ASUS firmware can take several minutes.
+6. Open the address that the network settings of the computer show as router or gateway.
 
 This worked with ASUS and with Merlin firmware during the first tests, before OpenWrt was in use on the test router. It has **not** been tried
 since then, and never with the full storage. In that case `/jffs` will most likely be empty. The old ASUS settings should still be there.

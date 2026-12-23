@@ -1,11 +1,11 @@
 # OpenWrt for the ASUS RT-AC86U (unofficial)
 
-This is OpenWrt for a router that OpenWrt itself does not support. You get a ready image, guides for every step, and everything needed to
-build it yourself.
+This is OpenWrt for a router that OpenWrt itself does not support. You get a ready image, guides for every step, and
+everything needed to build it yourself.
 
 > [!WARNING]
-> **This is a beta.** One router has been running a test build as its everyday system since 23 December 2026. The image of this release has the same patches and packages, but has not run on a real router yet. Install it only if
-> you can live without the router for a while.
+> **This is a beta.** One router runs a test build, since 23 December 2026. There is no experience over weeks yet. The image of this release has
+> the same patches and packages, but has not run on a real router. Install it only if you can live without the router for a while.
 
 It is not made or supported by OpenWrt or ASUS.
 
@@ -28,7 +28,7 @@ It is not made or supported by OpenWrt or ASUS.
 2. [Unlock the full storage](docs/full-storage.md), about 5 minutes
 3. [Set up Wi-Fi](docs/wifi.md)
 
-The files are on the Releases page of this repository. **The first release is not published yet.**
+The files are on the [Releases page](../../releases). **The first release is not published yet.**
 
 ## Later
 
@@ -59,9 +59,9 @@ The files are on the Releases page of this repository. **The first release is no
 ## Credits and licences
 
 - Patches 0001 to 0042 come from `asus-rt-ac86u` by Daaboulex, adapted to newer OpenWrt. That project got OpenWrt running on this router.
-  Patch 0007 is by Jeff Campbell.
+  Patch 0007 is by another author, named in it.
 - Scripts and guides: [MIT](LICENSE). The patches are under the licences of what they change, mostly GPL-2.0.
-- The image also contains two files that are **not open source**: Broadcom's radio firmware, with one instruction changed so that 5 GHz beacons
-  go out at full power, and `cferam.000`, the part of ASUS' bootloader with the rescue mode, unchanged.
+- The image also contains two files that are **not open source**: Broadcom's radio firmware, with one instruction changed so that 5 GHz
+  beacons go out at full power, and `cferam.000`, the part of ASUS' bootloader with the rescue mode, unchanged.
 
 There is no warranty. You install this at your own risk.

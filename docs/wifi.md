@@ -14,7 +14,8 @@ In LuCI, open Network > Wireless. For each of the two networks called `OpenWrt`,
    least 8 characters. Without this step the network is open to everybody.
 5. Click Save.
 
-Then click Enable for both networks, and Save & Apply.
+Then click Enable at the first network. LuCI applies everything at once, so wait until its message is gone. Then click Enable at the second
+one.
 
 When both are on, Network > Wireless looks like this. Here a device is connected with WPA3 on 5 GHz (addresses covered):
 
@@ -57,10 +58,10 @@ antennas together. The European limit there is 30 dBm, or 27 for devices that do
 
 ## What speed to expect
 
-Measured near the test router, with an 80 MHz channel and a device with two antennas:
+Measured near the test router:
 
-- **5 GHz**: 590 to 630 Mbit/s from the internet. The radio link was the limit, not the router.
-- **2.4 GHz**: about 100 Mbit/s.
+- **5 GHz**, 80 MHz wide, device with two antennas: 590 to 630 Mbit/s from the internet. The radio link was the limit, not the router.
+- **2.4 GHz**, 20 MHz wide: about 100 Mbit/s.
 
 Through walls it is less. The ASUS firmware was not measured for comparison.
 
@@ -75,4 +76,5 @@ Through walls it is less. The ASUS firmware was not measured for comparison.
 ssh root@192.168.1.1 health
 ```
 
-It lists both bands with channel and number of devices. In the first minutes after a start it may say `Not ready yet`.
+It lists both bands with channel and number of devices. Right after a start, and while the router listens for radar, it says
+`Not ready yet`. Ask again after a minute.

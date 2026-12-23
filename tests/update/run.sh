@@ -49,7 +49,7 @@ true) ;;
 "cat > /tmp/update.bin") [ -z "${NOCOPY:-}" ] || exit 1; cat >"$T/copy"; [ -z "${DAMAGED:-}" ] || echo x >>"$T/copy" ;;
 "sha256sum /tmp/update.bin") sha256sum <"$T/copy" | sed 's#-$#/tmp/update.bin#' ;;
 "rm -f /tmp/update.bin") echo "removed" >>"$T/did" ;;
-"sysupgrade /tmp/update.bin") echo sysupgrade >>"$T/did"; begin ;;
+"sysupgrade -k /tmp/update.bin") echo sysupgrade >>"$T/did"; begin ;;
 "one-disk setup /tmp/update.bin") echo setup >>"$T/did"; [ -n "${NOTJOINED:-}" ] || echo one >"$T/layout"; begin ;;
 one-disk) [ -z "${OLDPORT:-}" ] || { echo "ash: one-disk: not found" >&2; exit 127; }
 	if [ "$(cat "$T/layout")" = one ]; then echo "One disk:"; else echo "Not set up: the disk is the rest of the firmware slot."; fi ;;
@@ -98,7 +98,9 @@ fresh "no router"; export LOGIN="ssh: connect to host 192.168.1.1 port 22: No ro
 fresh "no image"; run nothing.bin; is "exit code" $code 1; says "Image not found"; did ""; end
 fresh "unknown option"; run new.bin --one-disk; is "exit code" $code 1; says "--full-storage"; did ""; end
 fresh "SHA256SUMS fits"; (cd "$T/Downloads" && sha256sum new.bin >SHA256SUMS); run new.bin; is "exit code" $code 0; did "sysupgrade "; end
-fresh "damaged download"; echo "$(printf 0%.0s {1..64})  new.bin" >"$T/Downloads/SHA256SUMS"; run new.bin; is "exit code" $code 1; says "does not match SHA256SUMS"; did ""; end
+fresh "damaged download"; echo "$(printf 0%.0s {1..64})  new.bin" >"$T/Downloads/SHA256SUMS"; run new.bin; is "exit code" $code 1; says "does not match ./SHA256SUMS"; did ""; end
+fresh "renamed download"; (cd "$T/Downloads" && sha256sum new.bin >SHA256SUMS && mv new.bin "new (1).bin"); run "new (1).bin"; is "exit code" $code 0; did "sysupgrade "; end
+fresh "SHA256SUMS of an older image"; echo "$(printf 0%.0s {1..64})  old.bin" >"$T/Downloads/SHA256SUMS"; run new.bin; is "exit code" $code 1; says "does not match ./SHA256SUMS"; did ""; end
 fresh "copying fails"; export NOCOPY=1; run new.bin; is "exit code" $code 1; says "Copying failed"; did "removed "; end
 fresh "damaged copy"; export DAMAGED=1; run new.bin; is "exit code" $code 1; says "copy on the router is damaged"; did "removed "; end
 fresh "full storage: older system"; export OLDPORT=1; run new.bin --full-storage; is "exit code" $code 1; says 'no "one-disk" command'; did ""; end
@@ -118,7 +120,9 @@ fresh "never comes back"; export DEAD=1; run new.bin; is "exit code" $code 1; sa
 fresh "a problem afterwards"; export SICK=1; run new.bin; is "exit code" $code 1; says "5 GHz is not on"; says "see the problems above"; end
 fresh "never ready"; export AFTER=9999; run new.bin; is "exit code" $code 1; says "Not ready yet."; says "Still not ready after 3 minutes"; end
 fresh "system without the health command"; export NOHEALTH=1; run new.bin; is "exit code" $code 1; says 'no "health" command'; is "times asked" "$(cat "$T/asked")" 1; end
-fresh "same version as before"; export SAMEVERSION=1; run new.bin; is "exit code" $code 0; says "same as before, v1"; end
+fresh "same version as before"; export SAMEVERSION=1; run new.bin; is "exit code" $code 0; says "WARNING: the version is the same as before, v1"; end
+fresh "the old system came back"; export SAMEVERSION=1; n=openwrt-unofficial-rt-ac86u-v2.bin; mv "$T/Downloads/new.bin" "$T/Downloads/$n"; run $n; is "exit code" $code 1; says "still v1"; end
+fresh "same version once more"; export SAMEVERSION=1; n=openwrt-unofficial-rt-ac86u-v1.bin; mv "$T/Downloads/new.bin" "$T/Downloads/$n"; run $n; is "exit code" $code 0; says "same version as the system before"; end
 fresh "full storage: not joined"; export NOTJOINED=1; run new.bin --full-storage; is "exit code" $code 1; says "NOT joined"; end
 
 # The answers of the router that update.sh looks for

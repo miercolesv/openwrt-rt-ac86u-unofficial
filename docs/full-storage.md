@@ -42,6 +42,8 @@ Not touched: the bootloader, the radio calibration, the ASUS settings, and a spa
 
 Connect the computer by cable. The router must already run OpenWrt from [the install](install.md).
 
+Each command asks for the password you set in LuCI. Nothing is shown while you type. If it asks whether to continue connecting, type `yes`.
+
 **1.** Copy the image to the router, the same file as for the install:
 
 ```bash

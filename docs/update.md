@@ -2,8 +2,12 @@
 
 An update keeps your settings and the big disk. **Packages you added are removed**, so you have to install them again.
 
-Take the new image and `SHA256SUMS` from the Releases page of this repository, and [check the download](install.md#1-check-the-download).
-In the commands below, `IMAGE.bin` stands for the name of the new image.
+1. Delete the old image and the old `SHA256SUMS` from your Downloads folder. Otherwise the browser gives the new list another name, and you
+   check the old file.
+2. Take the new image and `SHA256SUMS` from the [Releases page](../../../releases).
+3. [Check the download](install.md#1-check-the-download). The line that ends in `OK` must show the name of the **new** image.
+
+In the commands below, `IMAGE.bin` stands for that name.
 
 > [!WARNING]
 > Use a cable, and do not cut the power. The router restarts by itself after about 2 minutes. You do not have to turn it off and on.
@@ -13,7 +17,7 @@ Choose one of three ways.
 ## In LuCI
 
 1. System > Backup / Flash Firmware. Click Generate archive and keep that file: it is a backup of your settings.
-2. Click Flash image and choose the new image.
+2. Click Flash image, choose the new image and click Upload. The router checks it and then shows some options.
 
    ![Backup / Flash Firmware page: Generate archive, Perform reset, Flash image](images/flash.png)
 
@@ -21,7 +25,7 @@ Choose one of three ways.
    `/etc/backup/installed_packages.txt`.
 4. Click Continue.
 
-If LuCI offers **Force upgrade**, stop. The image does not fit this router, or it is too old.
+If it offers **Force upgrade** instead, stop. The image does not fit this router, or it is too old.
 
 ## In the Terminal
 

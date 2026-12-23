@@ -24,7 +24,7 @@ For people who want to understand or change the port. You do not need this page 
 | Network | 1 WAN and 4 LAN ports on one built-in switch, all 1 Gbit/s |
 | USB | one USB 3 and one USB 2 port |
 
-The ASUS RT-AC2900 is the same router under another name.
+The ASUS RT-AC2900 is described as the same hardware. Nobody here has tried one.
 
 ## The flash
 
@@ -64,8 +64,8 @@ unchanged, and the build checks it.
 
 - **The system does not need the big disk to start.** It has its own 32 MiB. If the disk cannot be read, the router starts with default
   settings in memory: no Wi-Fi and no password. The next update makes a new disk.
-- **There is a spare rescue mode.** An update writes only the slot in use. If it is cut off early, the bootloader can take its second stage
-  from the start of the other slot.
+- **There is a spare rescue mode.** An update writes the slot in use and the big disk, but never the first 8 MiB of the other slot. If it is
+  cut off early, the bootloader can take its second stage from the start of the other slot.
 - **The mark is in the slot itself.** By all we have seen, an upload in rescue mode clears the whole slot, and the mark with it. The router is
   then back in the normal layout, whatever the big disk contains.
 - **Older images are refused.** An image without patch 0049 could not start in this layout. `sysupgrade` recognises that and stops. The
@@ -139,9 +139,8 @@ It never resets the PLL. Two other outputs of it are in use, and a reset stopped
 together with the CPU. What they feed is not known.
 
 The voltage stays the same: the bootloader leaves the voltage control off, and the router refuses to change it. That is why the limit is
-low, and why errors at too high a clock are silent. As long as the clock is above 1800, the
-service `cpuclock` therefore tests the CPU every hour. Nothing is stored in the
-chip, so every start begins at 1800 MHz. [cpu-speed.md](cpu-speed.md) says how to use it.
+low, and why errors at too high a clock are silent. If a speed above 1800 is set, the service `cpuclock` therefore tests the CPU every hour.
+Nothing is stored in the chip, so every start begins at 1800 MHz. [cpu-speed.md](cpu-speed.md) says how to use it.
 
 ## Differences from the base port
 
@@ -253,5 +252,6 @@ Files in [openwrt/rootfs](../openwrt/rootfs):
 | `/etc/uci-defaults/90-flow-offloading` | Turns on software flow offloading, a shortcut for routed connections |
 | `/etc/uci-defaults/91-cpuclock` | Creates the clock setting with 1800 |
 | `/etc/uci-defaults/92-port-version` | Shows the version of this port in LuCI |
+| `/etc/uci-defaults/93-sqm` | Sets the traffic shaping to the `wan` port. It stays off |
 
-Traffic shaping (SQM) does not see offloaded connections. Turn software flow offloading off if you use it.
+Traffic shaping (SQM) does not see offloaded connections. [sqm.md](sqm.md) says how to turn the offloading off.
