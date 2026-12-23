@@ -18,13 +18,9 @@ It is not made or supported by OpenWrt or ASUS.
 - A `health` command that says whether everything is all right.
 - A faster CPU, if you want it. It is off by default.
 
-After the install:
+![Status page in LuCI on the test router: kernel 6.18.68, 490 MiB of memory, 162.96 MiB of disk space](docs/images/overview.png)
 
-![LuCI shows 63.39 MiB of disk space](docs/images/storage-before.png)
-
-With the full storage unlocked:
-
-![LuCI shows 162.96 MiB of disk space](docs/images/storage-after.png)
+*The test router, with the full storage unlocked.*
 
 ## Start here
 

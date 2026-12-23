@@ -19,6 +19,14 @@ After
 
 It takes about 5 minutes, and you need to do it only once. Your settings stay.
 
+After the install, LuCI shows this:
+
+![63.39 MiB of disk space](images/storage-before.png)
+
+And this after the step below:
+
+![162.96 MiB of disk space](images/storage-after.png)
+
 ## What is erased
 
 > [!WARNING]
@@ -81,8 +89,6 @@ Filesystem                Size      Used Available Use% Mounted on
 ```
 
 LuCI shows the same under Status > Overview, as "Disk space". Packages you install now go there by themselves.
-
-![Status, Overview in LuCI: 162.96 MiB of disk space](images/storage-after.png)
 
 If it says `Not set up`, the switch did not happen. Do steps 1 and 2 again.
 
