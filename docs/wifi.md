@@ -16,6 +16,10 @@ In LuCI, open Network > Wireless. For each of the two networks called `OpenWrt`,
 
 Then click Enable for both networks, and Save & Apply.
 
+When both are on, Network > Wireless looks like this:
+
+![Wireless Overview in LuCI: 2.4 GHz on channel 1, 5 GHz on channel 100 with 866.7 Mbit/s](images/wireless.png)
+
 With the mixed mode, newer devices use WPA3 and older ones WPA2. If an old device does not find or join the network, try `WPA2-PSK`.
 
 ## Which channel
