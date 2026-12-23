@@ -18,6 +18,14 @@ It is not made or supported by OpenWrt or ASUS.
 - A `health` command that says whether everything is all right.
 - A faster CPU, if you want it. It is off by default.
 
+After the install:
+
+![LuCI shows 63.39 MiB of disk space](docs/images/storage-before.png)
+
+With the full storage unlocked:
+
+![LuCI shows 162.96 MiB of disk space](docs/images/storage-after.png)
+
 ## Start here
 
 1. [Install OpenWrt](docs/install.md), about 20 minutes

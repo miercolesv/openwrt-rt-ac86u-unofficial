@@ -82,6 +82,8 @@ Filesystem                Size      Used Available Use% Mounted on
 
 LuCI shows the same under Status > Overview, as "Disk space". Packages you install now go there by themselves.
 
+![Status, Overview in LuCI: 162.96 MiB of disk space](images/storage-after.png)
+
 If it says `Not set up`, the switch did not happen. Do steps 1 and 2 again.
 
 ## What happens later
