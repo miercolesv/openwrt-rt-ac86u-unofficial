@@ -9,3 +9,4 @@ __pycache__/
 
 # Backups of a router: calibration, addresses, passwords
 backup/
+!/tests/backup/
