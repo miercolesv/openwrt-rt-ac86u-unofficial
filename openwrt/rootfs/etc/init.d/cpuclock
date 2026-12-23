@@ -34,8 +34,23 @@ apply() {
 	echo "$1" > "$P/mhz"
 }
 
+# What the CPU really runs at, which need not be what was saved. The measurement is 1 or 2 MHz off
+running() {
+	local is
+	is="$(cat "$P/mhz" 2>/dev/null)"
+	echo $(((${is:-1800} + 12) / 25 * 25))
+}
+
+# Sets mhz to 50 less, or to the saved speed if that is lower still. The driver refuses less than 1800
+slower() { # MHZ
+	mhz="$(uci -q get system.cpuclock.mhz)"
+	mhz="${mhz:-1800}"
+	[ "$mhz" -lt $(($1 - 50)) ] || mhz=$(($1 - 50))
+	[ "$mhz" -gt 1800 ] || mhz=1800
+}
+
 lower() { # MHZ reason
-	mhz=$(($1 - 50))
+	slower "$1"
 	say err "$1 MHz $2: now $mhz"
 	echo "$mhz $1 MHz $2, $(date -u +%F)" > "$NOTE"
 	uci set system.cpuclock.mhz=$mhz
@@ -43,17 +58,18 @@ lower() { # MHZ reason
 }
 
 watch_results() {
-	local mhz wait=60
+	local mhz is wait=60
 	while :; do
 		sleep $wait
 		wait=3600
-		mhz="$(uci -q get system.cpuclock.mhz)"
-		[ "${mhz:-1800}" -gt 1800 ] || return 0
+		is="$(running)"
+		[ "$is" -gt 1800 ] || return 0
 		"$CHECK" 5 >/dev/null 2>&1
 		[ $? = 1 ] || continue
 		# Slower first, then write to flash
-		echo $((mhz - 50)) > "$P/mhz"
-		lower "$mhz" "gave a wrong result"
+		slower "$is"
+		echo "$mhz" > "$P/mhz" || echo 1800 > "$P/mhz"
+		lower "$is" "gave a wrong result"
 		wait=60
 	done
 }
@@ -85,7 +101,12 @@ start() {
 		echo $! >> "$PID"
 	else
 		say err "could not set $mhz MHz: $(cat "$P/probe" 2>/dev/null)"
+		# It may have got part of the way
+		{ echo 1800 > "$P/mhz"; } 2>/dev/null
 		rm -f "$TRY"
+		[ "$(running)" -gt 1800 ] || return 0
+		watch_results >/dev/null 2>&1 &
+		echo $! > "$PID"
 	fi
 }
 

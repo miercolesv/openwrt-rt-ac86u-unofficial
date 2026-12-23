@@ -36,7 +36,7 @@ save)
 	D="$2"; out="$R/openwrt/patches/$(basename "$3")"
 	g add -A
 	! g diff --cached --quiet || { echo "Nothing was changed in $D" >&2; exit 1; }
-	{ printf 'From: rt-ac86u-openwrt <builder@localhost>\nSubject: [PATCH] %s\n\n' "$4"; cat; printf '\n---\n'; g diff --cached; } >"$out.new"
+	{ printf 'From: openwrt-rt-ac86u <builder@localhost>\nSubject: [PATCH] %s\n\n' "$4"; cat; printf '\n---\n'; g diff --cached; } >"$out.new"
 	mv "$out.new" "$out"
 	g diff --cached --stat; echo "Written: openwrt/patches/$(basename "$out")"
 	;;

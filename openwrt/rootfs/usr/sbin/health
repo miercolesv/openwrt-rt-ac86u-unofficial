@@ -17,17 +17,23 @@ note "version $(cat $S/etc/port-version 2>/dev/null || echo unknown), running fo
 
 # Wi-Fi: every radio that is meant to be on
 wifi() { # radio number
-	local r="radio$1" i="phy$1-ap0" on="" s st c band
+	local r="radio$1" i="phy$1-ap0" on=0 other="" s st c band
 	case "$(uci -q get wireless.$r.band)" in 2g) band="2.4 GHz" ;; 5g) band="5 GHz" ;; *) no "radio $1 was not found"; return ;; esac
 	for s in $(uci -q show wireless | sed -n 's/^wireless\.\([^.]*\)=wifi-iface$/\1/p'); do
-		[ "$(uci -q get "wireless.$s.device")" = "$r" ] && [ "$(uci -q get "wireless.$s.disabled")" != 1 ] && on=1
+		[ "$(uci -q get "wireless.$s.device")" = "$r" ] && [ "$(uci -q get "wireless.$s.disabled")" != 1 ] || continue
+		case "$(uci -q get "wireless.$s.mode")" in ap | "") ;; *) other=1; continue ;; esac
+		on=$((on + 1))
+		[ $on -gt 1 ] || i="$(uci -q get "wireless.$s.ifname" || echo "$i")"
 	done
-	[ "$(uci -q get wireless.$r.disabled)" != 1 ] || on=""
-	[ -n "$on" ] || { note "$band is switched off in the settings"; return; }
+	[ "$(uci -q get wireless.$r.disabled)" != 1 ] || { on=0; other=""; }
+	[ $on != 0 ] || [ -z "$other" ] || { note "$band is not an access point, not checked"; return; }
+	[ $on != 0 ] || { note "$band is switched off in the settings"; return; }
 
 	st="$(ubus call "hostapd.$i" get_status 2>/dev/null | sed -n 's/.*"status": "\([A-Z_]*\)".*/\1/p')"
 	c="$(iw dev "$i" info 2>/dev/null | sed -n 's/.*channel \([0-9]*\) .*width: \([0-9]* MHz\).*/channel \1, \2/p')"
-	if [ "$st" = ENABLED ]; then ok "$band on, $c, $(iw dev "$i" station dump 2>/dev/null | grep -c '^Station') device(s)"
+	if [ "$st" = ENABLED ]; then ok "$band on, $c, $(iw dev "$i" station dump 2>/dev/null | grep -c '^Station') device(s)$([ $on = 1 ] || echo " in the first of $on networks")"
+	elif case "$st" in DFS | HT_SCAN | ACS | COUNTRY_UPDATE) ;; *) false ;; esac; then
+		note "$band is starting. On channels 52 to 144 it listens for radar for a minute first"; wait=1
 	elif [ "$up" -lt 180 ]; then note "$band is starting. On channels 52 to 144 it listens for radar for a minute first"; wait=1
 	else no "$band is not on (${st:-no answer})"; fi
 }
@@ -37,8 +43,9 @@ wifi 1
 set +f
 
 # The radios' driver says so when their firmware stops
-e="$(dmesg | grep -E 'halted or crashed|watchdog has fired|not responding|DMA addr|WARNING:|BUG:|Oops:|Oops - |Internal error|Kernel panic' | tail -n 3)"
-if [ -z "$e" ]; then ok "no radio or kernel failure since the start"; else no "failures since the start:"; echo "$e" | cut -c1-150; fi
+e="$(dmesg | grep -E 'halted or crashed|watchdog has fired|brcmf.*not responding|DMA addr|WARNING:|(^|[^A-Z])BUG:|Oops:|Oops - |Internal error|Kernel panic' | tail -n 3)"
+if [ -z "$e" ]; then ok "no radio or kernel failure since the start"; else no "failures since the start:"; echo "$e" | cut -c1-150 |
+	sed -E 's/([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}|([0-9]{1,3}\.){3}[0-9]{1,3}/(address)/g'; fi
 n="$(ls $S/root/crash 2>/dev/null | wc -l)"
 [ "$n" = 0 ] || note "$n crash record(s) in /root/crash, the newest: $(ls $S/root/crash | sort | tail -n 1)"
 
@@ -51,10 +58,12 @@ low=""
 [ ! -e $S/etc/cpuclock.lowered ] || read -r low why < $S/etc/cpuclock.lowered
 if [ "$is" -lt $((want - 25)) ] && [ "$up" -lt 180 ]; then note "CPU at $is MHz, going to $want"; wait=1
 elif [ "$is" -lt $((want - 25)) ]; then no "CPU at $is MHz, not $want as set"
+elif [ "$is" -gt $((want + 25)) ]; then no "CPU at $is MHz, faster than the $want set. Run /etc/init.d/cpuclock restart"
 elif [ "$low" = "$want" ]; then no "CPU at $is MHz, because $why. Set a speed again to clear this"
 else ok "CPU at $is MHz"; fi
 t="$(cat $S/sys/class/thermal/thermal_zone0/temp 2>/dev/null)"
-if [ "${t:-0}" -lt 95000 ]; then ok "$((${t:-0} / 1000)) C"; else no "$((t / 1000)) C is hot"; fi
+if [ -z "$t" ]; then note "temperature unknown"
+elif [ "$t" -lt 95000 ]; then ok "$((t / 1000)) C"; else no "$((t / 1000)) C is hot"; fi
 a="$(sed -n 's/^MemAvailable: *\([0-9]*\) .*/\1/p' $S/proc/meminfo)"
 if [ "$a" -gt 50000 ]; then ok "$((a / 1024)) MB of memory free"; else no "only $((a / 1024)) MB of memory free"; fi
 

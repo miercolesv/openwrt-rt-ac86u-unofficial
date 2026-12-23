@@ -4,7 +4,7 @@ index 0000000000..8c642f7a9e
 --- /dev/null
 +++ b/package/kernel/mac80211/patches/brcm/899-wifi-brcmfmac-follow-the-firmware-s-radar-handling-of-an-access-point.patch
 @@ -0,0 +1,484 @@
-+From: rt-ac86u-openwrt <builder@localhost>
++From: openwrt-rt-ac86u <builder@localhost>
 +Subject: [PATCH] wifi: brcmfmac: follow the firmware's radar handling of an access point
 +
 +brcmfmac announces DFS offload and then says nothing more, so user space
@@ -33,7 +33,7 @@ index 0000000000..8c642f7a9e
 +the radar setting from its handler (0x25bbce) and the function that starts
 +the check (0x25af5a), the names from the vendor's wl tool.
 +
-+Not tested on hardware.
++Tested on hardware on channels 52 and 100 with simulated radar only.
 +
 +---
 +diff --git a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c

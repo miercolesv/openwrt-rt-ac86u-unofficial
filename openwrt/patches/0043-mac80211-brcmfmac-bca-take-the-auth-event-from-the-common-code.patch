@@ -4,7 +4,7 @@ index 0000000000..0fef6a675a
 --- /dev/null
 +++ b/package/kernel/mac80211/patches/brcm/897-wifi-brcmfmac-bca-take-the-auth-event-from-the-common-code.patch
 @@ -0,0 +1,42 @@
-+From: rt-ac86u-openwrt <builder@localhost>
++From: openwrt-rt-ac86u <builder@localhost>
 +Subject: [PATCH] wifi: brcmfmac: bca: take the auth event from the common code
 +
 +An event has one handler, and brcmf_fweh_register() refuses a second one.

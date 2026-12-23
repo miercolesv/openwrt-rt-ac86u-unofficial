@@ -11,6 +11,8 @@ on:
       - openwrt/**
       - scripts/build.sh
       - scripts/get-cferam.py
+      - scripts/image.py
+      - scripts/verify-image.py
       - .github/workflows/image.yml
 
 permissions:
@@ -26,6 +28,8 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - name: Make room
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift

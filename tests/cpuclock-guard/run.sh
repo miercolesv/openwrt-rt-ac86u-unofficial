@@ -35,6 +35,7 @@ fresh() { # MHZ
 service() { PATH="$T/bin:$PATH" dash -c '. "$T/init"; "$1"' sh "$1" 2>/dev/null; }
 clock() { cat "$P/mhz" 2>/dev/null || echo "no driver"; }
 note() { cat "$T/etc/cpuclock.lowered" 2>/dev/null; }
+# shellcheck disable=SC2053 # "wanted" is a pattern
 is() { # name, value, wanted
 	if [[ "$2" == $3 ]]; then echo "ok    $1"; else echo "WRONG $1: \"$2\" instead of \"$3\""; failed=1; fi
 }
@@ -73,6 +74,18 @@ fresh 2000; service start; echo 1800 >"$T/mhz"; service restart; is "back to 180
 
 fresh 2000; touch "$T/refuse"; service start
 is "driver's experiments fail: stays at 1800" "$(clock)" 1800; is "not taken for a freeze later" "$(cat "$T/etc/cpuclock.trying" 2>/dev/null)" ""; end
+
+# What was saved is not what runs, when somebody forgets the restart
+fresh 1900; echo 1850 >"$T/limit"; service start; echo 2100 >"$T/mhz"; /bin/sleep 0.5
+is "higher speed saved without a restart: a mistake never makes it faster" "$(clock) $(cat "$T/mhz")" "1850 1850"; end
+
+fresh 2100; service start; echo 1800 >"$T/mhz"; /bin/sleep 0.3; echo 1950 >"$T/limit"; /bin/sleep 6.3
+is "1800 saved without a restart: still watched" "$(clock) $(cat "$T/mhz")" "1800 1800"; end
+
+fresh 1825; echo 1810 >"$T/limit"; service start; /bin/sleep 0.5; is "never below 1800, which the driver refuses" "$(clock) $(cat "$T/mhz")" "1800 1800"; end
+
+fresh 2000; sed -i 's#^\techo "$1" > "$P/mhz"$#\techo 1925 > "$P/mhz"; return 1#' "$T/init"; grep -q 'echo 1925' "$T/init" || failed=1; service start
+is "driver gets only part of the way: back to 1800" "$(clock)" 1800; end
 
 [ $failed = 0 ] && echo "ALL CORRECT" || echo "SOMETHING IS WRONG"
 exit $failed

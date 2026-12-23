@@ -1,4 +1,4 @@
-From: rt-ac86u-openwrt <builder@localhost>
+From: openwrt-rt-ac86u <builder@localhost>
 Subject: [PATCH] bcm4908: rt-ac86u: one disk for settings and packages
 
 Offer a second flash layout: the system alone in 32 MiB of the firmware
@@ -61,7 +61,7 @@ index 0000000000..205a10a5cf
 --- /dev/null
 +++ b/target/linux/bcm4908/patches-6.18/320-arm64-dts-broadcom-bcmbca-rt-ac86u-one-disk.patch
 @@ -0,0 +1,43 @@
-+From: rt-ac86u-openwrt <builder@localhost>
++From: openwrt-rt-ac86u <builder@localhost>
 +Subject: [PATCH] arm64: dts: broadcom: bcmbca: rt-ac86u: one disk
 +
 +Tell the partition parser to offer the one-disk layout, and updates that

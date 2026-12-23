@@ -31,6 +31,8 @@ setup() { # image
 	one_disk_image_ok "$1" || { echo "This image does not know the one-disk layout."; return 1; }
 	[ "$(bcm4908img extract -i "$1" -t rootfs | wc -c)" -le $ONE_DISK_MAX_SYSTEM ] || { echo "The system in this image is too large."; return 1; }
 	echo "Switching to one disk. The router restarts by itself; do not cut the power."
+	# This file is the order to switch. Stopped halfway, it would stay for the next ordinary update
+	trap '' INT HUP
 	touch /tmp/one-disk
 	sysupgrade "$1" || { rm -f /tmp/one-disk; return 1; }
 }

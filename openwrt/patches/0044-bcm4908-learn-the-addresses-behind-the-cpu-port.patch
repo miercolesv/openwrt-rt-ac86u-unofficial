@@ -4,7 +4,7 @@ index 0000000000..9521ea973a
 --- /dev/null
 +++ b/target/linux/bcm4908/patches-6.18/712-net-dsa-bcm_sf2-learn-the-addresses-behind-the-cpu-port.patch
 @@ -0,0 +1,30 @@
-+From: rt-ac86u-openwrt <builder@localhost>
++From: openwrt-rt-ac86u <builder@localhost>
 +Subject: [PATCH] net: dsa: bcm_sf2: learn the addresses behind the CPU port
 +
 +b53 keeps learning off on the CPU port, and nothing else tells the switch

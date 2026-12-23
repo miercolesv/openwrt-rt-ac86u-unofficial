@@ -139,12 +139,14 @@ if [ -f .port-files ]; then
 		echo "removed or restored: $f"
 	done
 fi
-rsync -ci --files-from="$tmp/files" "$tmp/wt/" "$BUILD_DIR/" | grep '^>' || echo "source files unchanged"
+rsync -ci --files-from="$tmp/files" "$tmp/wt/" "$BUILD_DIR/" >"$tmp/copied" || die "copying the source files failed"
+grep '^>' "$tmp/copied" || echo "source files unchanged"
 cp "$tmp/files" .port-files
 # Files that go into the router's system as they are
 cp -a "$PORT/rootfs" "$tmp/rootfs"
 echo "$VERSION" >"$tmp/rootfs/etc/port-version"
-rsync -rlpci --delete "$tmp/rootfs/" "$BUILD_DIR/files/" | grep '^>' || true
+rsync -rlpci --delete "$tmp/rootfs/" "$BUILD_DIR/files/" >"$tmp/copied" || die "copying the router's files failed"
+grep '^>' "$tmp/copied" || true
 
 if [ ! -d feeds/luci ] || ! cmp -s "$PORT/config/feeds.conf" feeds.conf; then
 	log "Getting the package feeds (fixed versions, openwrt/config/feeds.conf)"

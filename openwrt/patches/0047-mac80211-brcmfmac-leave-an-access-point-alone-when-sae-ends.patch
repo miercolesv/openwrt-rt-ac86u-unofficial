@@ -4,7 +4,7 @@ index 0000000..c7d4fef
 --- /dev/null
 +++ b/package/kernel/mac80211/patches/brcm/900-wifi-brcmfmac-leave-an-access-point-alone-when-sae-ends.patch
 @@ -0,0 +1,35 @@
-+From: rt-ac86u-openwrt <builder@localhost>
++From: openwrt-rt-ac86u <builder@localhost>
 +Subject: [PATCH] wifi: brcmfmac: leave an access point alone when SAE ends
 +
 +hostapd reports the result of each SAE authentication to the driver
