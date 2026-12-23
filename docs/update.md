@@ -14,6 +14,9 @@ Choose one of three ways.
 
 1. System > Backup / Flash Firmware. Click Generate archive and keep that file: it is a backup of your settings.
 2. Click Flash image and choose the new image.
+
+   ![Backup / Flash Firmware page: Generate archive, Perform reset, Flash image](images/flash.png)
+
 3. Leave "Keep settings" ticked. Tick "Include in backup a list of current installed packages" too. After the update, the list is in
    `/etc/backup/installed_packages.txt`.
 4. Click Continue.

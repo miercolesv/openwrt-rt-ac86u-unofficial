@@ -112,7 +112,13 @@ After about a minute, http://192.168.1.1 opens the login page.
 ## 6. Log in
 
 1. Log in as `root`, without a password.
+
+   ![Login page: user name root, password empty](images/login.png)
+
 2. **Set a password right away**: System > Administration.
+
+   ![Router Password page with two fields and Save](images/password.png)
+
 3. Plug the WAN cable in again.
 
 If your provider hands out the address by itself (DHCP), the internet works now. If it needs a login, enter it under Network > Interfaces,
