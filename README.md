@@ -15,10 +15,11 @@ It is not made or supported by OpenWrt or ASUS.
 - **160 MHz Wi-Fi on 5 GHz.** A computer on the test router downloads at about 900 to 940 Mbit/s with it. The network ports, at 1 Gbit/s, allow no more.
 - **Hardware NAT** for cable and both radios: about 99 % of a speed test over 5 GHz went past the CPU, which stayed at 5 % or less.
 - WPA2 and WPA3 on both radios, on 5 GHz also at 160 MHz.
-- **163 MB for settings and packages** instead of 63, after one extra step.
+- **63 MB for settings and packages**, or 163 MB after one extra step (measured with an earlier build). That step uses the space of a second
+  installation, so it is either that or dual boot, which leaves about 64 MB for each.
 - WireGuard, traffic shaping (SQM) and USB drives, built in.
 - A faster CPU: 1950 MHz instead of 1800. [You can set it back](#before-you-install).
-- Commands and a page in LuCI to switch between two installations (dual boot). How to set up a second one is not described here yet.
+- Commands and a page in LuCI to [switch between two installations](docs/dual-boot.md) (dual boot). There is no installer for the second one yet.
 
 ![Status page in LuCI on the test router: kernel 6.18.68, 490 MiB of memory, 162.96 MiB of disk space](docs/images/overview.png)
 
@@ -68,6 +69,7 @@ The files are on the [Releases page](../../releases). `update.sh` is in [tools](
 - [When something goes wrong](docs/recovery.md), and the way back to ASUS firmware
 - [Keep the connection responsive under load](docs/sqm.md) (SQM)
 - [Run the CPU faster](docs/cpu-speed.md)
+- [Switch between two installations](docs/dual-boot.md) (dual boot)
 
 ## Know the limits
 

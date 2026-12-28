@@ -36,6 +36,8 @@ And this after the step below:
 > - the `/jffs` folder of the ASUS or Merlin firmware, with your scripts
 > - packages you have already added to OpenWrt
 
+If you have [two installations](dual-boot.md), do not do this. It takes part of the other one.
+
 Not touched: the bootloader, the radio calibration, the ASUS settings, and a spare copy of the rescue mode.
 
 ## Do it
