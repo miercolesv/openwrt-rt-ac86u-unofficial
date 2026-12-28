@@ -4,7 +4,7 @@ This is OpenWrt for a router that OpenWrt itself does not support. You get a rea
 the scripts and patches to build it yourself.
 
 > [!WARNING]
-> **This is a beta.** v0.9.3-beta.1 runs on one router, since 28 December 2026, installed as an update of an earlier build. A first install of
+> **This is a beta.** v0.9.3-beta.2 runs on one router, since 28 December 2026, installed as an update of v0.9.3-beta.1. A first install of
 > this image has not been tried, and there is no experience over weeks yet. Install it only if you can live without the router for a while.
 
 It is not made or supported by OpenWrt or ASUS.
@@ -12,9 +12,9 @@ It is not made or supported by OpenWrt or ASUS.
 ## What you get
 
 - Current OpenWrt with kernel 6.18 and its web interface, LuCI.
-- **160 MHz Wi-Fi on 5 GHz.** A computer on the test router downloads at 919 to 938 Mbit/s with it. The network ports, at 1 Gbit/s, allow no more.
+- **160 MHz Wi-Fi on 5 GHz.** A computer on the test router downloads at about 900 to 940 Mbit/s with it. The network ports, at 1 Gbit/s, allow no more.
 - **Hardware NAT** for cable and both radios: about 99 % of a speed test over 5 GHz went past the CPU, which stayed at 5 % or less.
-- Wi-Fi on 2.4 GHz with WPA2 and WPA3, on 5 GHz with WPA2.
+- WPA2 and WPA3 on both radios, on 5 GHz also at 160 MHz.
 - **163 MB for settings and packages** instead of 63, after one extra step.
 - WireGuard, traffic shaping (SQM) and USB drives, built in.
 - A faster CPU: 1950 MHz instead of 1800. [You can set it back](#before-you-install).
@@ -31,7 +31,8 @@ Downloads on the test router, computer on 5 GHz close to it, server at the WAN p
 | 5 GHz | 1 connection | 4 connections |
 |---|---|---|
 | 80 MHz, hardware NAT (earlier build) | 629 Mbit/s | 646 Mbit/s |
-| 160 MHz, hardware NAT (this release) | 933 Mbit/s | 929 Mbit/s |
+| 160 MHz, hardware NAT, WPA2 (v0.9.3-beta.1) | 933 Mbit/s | 929 Mbit/s |
+| 160 MHz, hardware NAT, WPA3 (firmware of this release) | 901 Mbit/s | 910 Mbit/s |
 
 Only devices that can use 160 MHz on 5 GHz gain from it. Many phones and computers stop at 80 MHz. Uploads at 160 MHz were not measured this way.
 
@@ -44,7 +45,10 @@ Only devices that can use 160 MHz on 5 GHz gain from it. Many phones and compute
   ```
 
 - **5 GHz follows European rules**, wherever the router was sold. Do not use it where other rules apply.
-- **Choose WPA2 for 5 GHz**, not WPA3. The radio firmware that can do 160 MHz has no WPA3.
+- **WPA3 at 160 MHz is new.** The radio firmware that can do 160 MHz came without it, so this project added it. Two devices have used it. If a
+  device does not connect on 5 GHz, choose `WPA2-PSK`.
+- **Coming from v0.9.3-beta.1**, 5 GHz stays on WPA2 until you choose `WPA2-PSK/WPA3-SAE Mixed Mode`. Before you go back to that release, set it
+  to `WPA2-PSK` again, otherwise 5 GHz stays off.
 - 5 GHz appears about a minute after the rest. Channels 36 to 64 include radar channels, so the router listens first.
 - The guides were written for v0.9.0-beta.1. Where a command names that image, use the name of the one you downloaded. Leave out the steps with
   `health`, because this image does not have that command.
@@ -91,8 +95,8 @@ The files are on the [Releases page](../../releases). `update.sh` is in [tools](
 - Patches 0001 to 0042 come from `asus-rt-ac86u` by Daaboulex, adapted to newer OpenWrt. That project got OpenWrt running on this router.
   Patch 0007 is by another author, named in it.
 - Scripts and guides: [MIT](LICENSE). The patches are under the licences of what they change, mostly GPL-2.0.
-- The image also contains files that are **not open source**: Broadcom's radio firmware in two versions (the one for 2.4 GHz with one instruction
-  changed, the one for 5 GHz from ASUS' GT-AC2900), ASUS' programs for the packet engine that does the hardware NAT, and `cferam.000`, the part
-  of ASUS' bootloader with the rescue mode.
+- The image also contains files that are **not open source**: Broadcom's radio firmware in two versions (the one for 2.4 GHz with one
+  instruction changed, the one for 5 GHz from ASUS' GT-AC2900 with WPA3 added), ASUS' programs for the packet engine that does the hardware
+  NAT, and `cferam.000`, the part of ASUS' bootloader with the rescue mode.
 
 There is no warranty. You install this at your own risk.
