@@ -1,26 +1,54 @@
 # OpenWrt for the ASUS RT-AC86U (unofficial)
 
 This is OpenWrt for a router that OpenWrt itself does not support. You get a ready image, guides for every step, and
-everything needed to build it yourself.
+the scripts and patches to build it yourself.
 
 > [!WARNING]
-> **This is a beta.** One router runs a test build, since 23 December 2026. There is no experience over weeks yet. The image of this release has
-> the same patches and packages, but has not run on a real router. Install it only if you can live without the router for a while.
+> **This is a beta.** v0.9.3-beta.1 runs on one router, since 28 December 2026, installed as an update of an earlier build. A first install of
+> this image has not been tried, and there is no experience over weeks yet. Install it only if you can live without the router for a while.
 
 It is not made or supported by OpenWrt or ASUS.
 
 ## What you get
 
 - Current OpenWrt with kernel 6.18 and its web interface, LuCI.
-- Wi-Fi on 2.4 and 5 GHz, with WPA2 and WPA3.
+- **160 MHz Wi-Fi on 5 GHz.** A computer on the test router downloads at 919 to 938 Mbit/s with it. The network ports, at 1 Gbit/s, allow no more.
+- **Hardware NAT** for cable and both radios: about 99 % of a speed test over 5 GHz went past the CPU, which stayed at 5 % or less.
+- Wi-Fi on 2.4 GHz with WPA2 and WPA3, on 5 GHz with WPA2.
 - **163 MB for settings and packages** instead of 63, after one extra step.
 - WireGuard, traffic shaping (SQM) and USB drives, built in.
-- A `health` command that says whether everything is all right.
-- A faster CPU, if you want it. It is off by default.
+- A faster CPU: 1950 MHz instead of 1800. [You can set it back](#before-you-install).
+- Commands and a page in LuCI to switch between two installations (dual boot). How to set up a second one is not described here yet.
 
 ![Status page in LuCI on the test router: kernel 6.18.68, 490 MiB of memory, 162.96 MiB of disk space](docs/images/overview.png)
 
-*The test router, with the full storage unlocked.*
+*The test router with an earlier build, with the full storage unlocked.*
+
+## Speed
+
+Downloads on the test router, computer on 5 GHz close to it, server at the WAN port, `iperf3`, 10 seconds each, median of the runs:
+
+| 5 GHz | 1 connection | 4 connections |
+|---|---|---|
+| 80 MHz, hardware NAT (earlier build) | 629 Mbit/s | 646 Mbit/s |
+| 160 MHz, hardware NAT (this release) | 933 Mbit/s | 929 Mbit/s |
+
+Only devices that can use 160 MHz on 5 GHz gain from it. Many phones and computers stop at 80 MHz. Uploads at 160 MHz were not measured this way.
+
+## Before you install
+
+- **The CPU runs at 1950 MHz by default**, above what ASUS uses. The test router handles more than that, another one may not. To go back to 1800:
+
+  ```bash
+  ssh root@192.168.1.1 'uci set system.cpuclock.mhz=1800; uci commit system; /etc/init.d/cpuclock restart'
+  ```
+
+- **5 GHz follows European rules**, wherever the router was sold. Do not use it where other rules apply.
+- **Choose WPA2 for 5 GHz**, not WPA3. The radio firmware that can do 160 MHz has no WPA3.
+- 5 GHz appears about a minute after the rest. Channels 36 to 64 include radar channels, so the router listens first.
+- The guides were written for v0.9.0-beta.1. Where a command names that image, use the name of the one you downloaded. Leave out the steps with
+  `health`, because this image does not have that command.
+- Do not run `one-disk setup` on a router with two installations. It takes part of the other one.
 
 ## Start here
 
@@ -28,7 +56,7 @@ It is not made or supported by OpenWrt or ASUS.
 2. [Unlock the full storage](docs/full-storage.md), about 5 minutes
 3. [Set up Wi-Fi](docs/wifi.md)
 
-The files are on the [Releases page](../../releases). **The first release is not published yet.**
+The files are on the [Releases page](../../releases). `update.sh` is in [tools](tools).
 
 ## Later
 
@@ -41,19 +69,21 @@ The files are on the [Releases page](../../releases). **The first release is not
 
 - Tested on one router. Another RT-AC86U can behave differently. Nobody here has tried an RT-AC2900.
 - Wi-Fi uses Broadcom's closed radio firmware. There is no mesh and no monitor mode.
-- The radios follow the region stored in the router at the factory, not the country you choose. On the test router that is a European
-  table. [More about that](docs/wifi.md#which-rules-the-radios-follow)
-- Routing runs on the CPU. That was enough for a 1 Gbit/s line by cable.
+- 2.4 GHz follows the region stored in the router at the factory, 5 GHz a European table. Neither follows the country you choose.
+  [More about 2.4 GHz](docs/wifi.md#which-rules-the-radios-follow)
+- Radar at 160 MHz was tested with simulated radar only.
+- Hardware NAT is for IPv4, without a login (PPPoE) or VLAN on the internet side, and for up to 127 connections at once. The CPU handles the rest.
+- Traffic shaping (SQM) does not see traffic that takes the fast path. [Turn that off first](docs/sqm.md).
 - Updates keep your settings, but not the packages you added.
 - Extra kernel modules cannot be installed later. The [common ones are built in](docs/update.md#what-is-built-in).
 - Once the full storage is unlocked, the old firmware in the second slot is gone. The way back is the rescue mode.
 
-[What was tested](docs/testing.md) lists it all, also what was not.
+[What was tested](docs/testing.md) lists the tests up to v0.9.0-beta.1, also what was not tested.
 
 ## For the curious
 
 - [How it works](docs/how-it-works.md)
-- [Build the image yourself](docs/build.md)
+- [Build the image yourself](docs/build.md). **The code here is still that of v0.9.0-beta.1.** It has no 160 MHz, hardware NAT or dual boot yet.
 - [Changes](CHANGELOG.md)
 
 ## Credits and licences
@@ -61,7 +91,8 @@ The files are on the [Releases page](../../releases). **The first release is not
 - Patches 0001 to 0042 come from `asus-rt-ac86u` by Daaboulex, adapted to newer OpenWrt. That project got OpenWrt running on this router.
   Patch 0007 is by another author, named in it.
 - Scripts and guides: [MIT](LICENSE). The patches are under the licences of what they change, mostly GPL-2.0.
-- The image also contains two files that are **not open source**: Broadcom's radio firmware, with one instruction changed so that 5 GHz
-  beacons go out at full power, and `cferam.000`, the part of ASUS' bootloader with the rescue mode, unchanged.
+- The image also contains files that are **not open source**: Broadcom's radio firmware in two versions (the one for 2.4 GHz with one instruction
+  changed, the one for 5 GHz from ASUS' GT-AC2900), ASUS' programs for the packet engine that does the hardware NAT, and `cferam.000`, the part
+  of ASUS' bootloader with the rescue mode.
 
 There is no warranty. You install this at your own risk.
