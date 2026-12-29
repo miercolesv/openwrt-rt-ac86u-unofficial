@@ -1,0 +1,230 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] bcm4908: add built-in Runner DHD and TC_SETUP_FT offload hook registry
+
+Provide a lightweight built-in kernel registry (CONFIG_BCM4908_RUNNER_DHD)
+allowing brcmfmac, bcm4908_enet, and ac86u_runner_nat to coordinate Wi-Fi
+Runner DHD offload and TC_SETUP_FT flowtable offload without cross-module
+build dependencies.
+
+---
+diff --git a/target/linux/bcm4908/config-6.18 b/target/linux/bcm4908/config-6.18
+--- a/target/linux/bcm4908/config-6.18
++++ b/target/linux/bcm4908/config-6.18
+@@ -40,6 +40,7 @@ CONFIG_AUDIT_ARCH_COMPAT_GENERIC=y
+ CONFIG_B53=y
+ CONFIG_BCM4908_ENET=y
+ CONFIG_BCM4908_THERMAL=y
++CONFIG_BCM4908_RUNNER_DHD=y
+ CONFIG_BCM7038_WDT=y
+ CONFIG_BCM7038_WDT_SUBSYS_INITCALL=y
+ CONFIG_BCM7XXX_PHY=y
+diff --git a/target/linux/bcm4908/patches-6.18/817-soc-bcm-add-bcm4908-runner-dhd-offload-hook-registry.patch b/target/linux/bcm4908/patches-6.18/817-soc-bcm-add-bcm4908-runner-dhd-offload-hook-registry.patch
+new file mode 100644
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/817-soc-bcm-add-bcm4908-runner-dhd-offload-hook-registry.patch
+@@ -0,0 +1,205 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] soc: bcm: add BCM4908 Runner offload hook registry
++
++Add a minimal built-in hook registry so brcmfmac, bcm4908_enet, and the
++BCM4908 Runner hardware NAT offload module can coordinate direct DHD
++Wi-Fi offload and netfilter TC_SETUP_FT flowtable offload safely with
++module reference counting and without cross-kmod symbol coupling.
++
++---
++--- a/drivers/soc/bcm/Kconfig
+++++ b/drivers/soc/bcm/Kconfig
++@@ -14,4 +14,12 @@ config SOC_BRCMSTB
++ 
++ source "drivers/soc/bcm/brcmstb/Kconfig"
++ 
+++config BCM4908_RUNNER_DHD
+++	bool "BCM4908 Runner hardware offload hook registry"
+++	depends on ARCH_BCMBCA || COMPILE_TEST
+++	help
+++	  Provides a lightweight callback registry allowing brcmfmac,
+++	  bcm4908_enet, and the BCM4908 Runner hardware NAT offload module
+++	  to coordinate direct PCIe-to-Runner Wi-Fi and flowtable offload.
+++
++ endmenu
++--- a/drivers/soc/bcm/Makefile
+++++ b/drivers/soc/bcm/Makefile
++@@ -1,2 +1,3 @@
++ # SPDX-License-Identifier: GPL-2.0-only
++ obj-$(CONFIG_SOC_BRCMSTB)	+= brcmstb/
+++obj-$(CONFIG_BCM4908_RUNNER_DHD) += bcm4908_runner_dhd.o
++--- /dev/null
+++++ b/drivers/soc/bcm/bcm4908_runner_dhd.c
++@@ -0,0 +1,78 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * BCM4908 Runner hardware offload hook registry.
+++ */
+++
+++#include <linux/bcm4908_runner_dhd.h>
+++#include <linux/export.h>
+++#include <linux/module.h>
+++#include <linux/spinlock.h>
+++
+++static DEFINE_SPINLOCK(dhd_ops_lock);
+++static const struct bcm4908_runner_dhd_ops *dhd_ops;
+++
+++int bcm4908_runner_dhd_register(const struct bcm4908_runner_dhd_ops *ops)
+++{
+++	unsigned long flags;
+++	int ret = 0;
+++
+++	if (!ops || !ops->owner || !ops->alloc_ring || !ops->free_ring ||
+++	    !ops->rx_attach || !ops->rx_detach || !ops->if_update)
+++		return -EINVAL;
+++
+++	spin_lock_irqsave(&dhd_ops_lock, flags);
+++	if (dhd_ops)
+++		ret = -EBUSY;
+++	else
+++		dhd_ops = ops;
+++	spin_unlock_irqrestore(&dhd_ops_lock, flags);
+++	return ret;
+++}
+++EXPORT_SYMBOL_GPL(bcm4908_runner_dhd_register);
+++
+++void bcm4908_runner_dhd_unregister(const struct bcm4908_runner_dhd_ops *ops)
+++{
+++	unsigned long flags;
+++
+++	spin_lock_irqsave(&dhd_ops_lock, flags);
+++	if (dhd_ops == ops)
+++		dhd_ops = NULL;
+++	spin_unlock_irqrestore(&dhd_ops_lock, flags);
+++}
+++EXPORT_SYMBOL_GPL(bcm4908_runner_dhd_unregister);
+++
+++const struct bcm4908_runner_dhd_ops *bcm4908_runner_dhd_try_get(void)
+++{
+++	const struct bcm4908_runner_dhd_ops *ops = NULL;
+++	unsigned long flags;
+++
+++	spin_lock_irqsave(&dhd_ops_lock, flags);
+++	if (dhd_ops && try_module_get(dhd_ops->owner))
+++		ops = dhd_ops;
+++	spin_unlock_irqrestore(&dhd_ops_lock, flags);
+++	return ops;
+++}
+++EXPORT_SYMBOL_GPL(bcm4908_runner_dhd_try_get);
+++
+++void bcm4908_runner_dhd_put(const struct bcm4908_runner_dhd_ops *ops)
+++{
+++	if (ops)
+++		module_put(ops->owner);
+++}
+++EXPORT_SYMBOL_GPL(bcm4908_runner_dhd_put);
+++
+++int bcm4908_runner_dhd_setup_tc(struct net_device *dev,
+++				enum tc_setup_type type, void *type_data)
+++{
+++	const struct bcm4908_runner_dhd_ops *ops;
+++	int err = -EOPNOTSUPP;
+++
+++	ops = bcm4908_runner_dhd_try_get();
+++	if (!ops)
+++		return -EOPNOTSUPP;
+++	if (ops->setup_tc)
+++		err = ops->setup_tc(dev, type, type_data);
+++	bcm4908_runner_dhd_put(ops);
+++	return err;
+++}
+++EXPORT_SYMBOL_GPL(bcm4908_runner_dhd_setup_tc);
++--- /dev/null
+++++ b/include/linux/bcm4908_runner_dhd.h
++@@ -0,0 +1,91 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++#ifndef _LINUX_BCM4908_RUNNER_DHD_H
+++#define _LINUX_BCM4908_RUNNER_DHD_H
+++
+++#include <linux/errno.h>
+++#include <linux/module.h>
+++#include <linux/netdevice.h>
+++#include <linux/types.h>
+++
+++struct pci_dev;
+++struct sk_buff;
+++
+++struct bcm4908_runner_dhd_rx_cfg {
+++	u32 radio_idx;
+++	u32 dongle_wakeup_reg;		/* BAR0 phys + 0x140 (H2D_MAILBOX_0) */
+++	u32 r2d_wr_arr_phys;		/* idxbuf H2D write array phys */
+++	u32 r2d_rd_arr_phys;		/* idxbuf H2D read array phys */
+++	u32 d2r_wr_arr_phys;		/* idxbuf D2H write array phys (raw; provider adds +2) */
+++	u32 d2r_rd_arr_phys;		/* idxbuf D2H read array phys (raw; provider adds +2) */
+++	void *r2d_wr_arr_virt;		/* WC virt of idxbuf H2D write array */
+++	void *r2d_rd_arr_virt;		/* WC virt of idxbuf H2D read array */
+++	void *rx_post_virt;		/* WC virt of H2D_RXPOST (1024 * 32 B) */
+++	u32 rx_post_phys;		/* phys of H2D_RXPOST */
+++	u32 rx_cpl_phys;		/* phys of D2H_RXCPL (1024 * 32 B) */
+++	u32 tx_cpl_phys;		/* phys of D2H_TXCPL (1024 * 16 B) */
+++	u16 rx_post_items;		/* must be 1024 */
+++	u16 rx_cpl_items;		/* must be 1024 */
+++	u16 tx_cpl_items;		/* must be 1024 */
+++	bool add_llcsnap;		/* dongle requested host LLC/SNAP */
+++};
+++
+++struct bcm4908_runner_dhd_wakeup {
+++	u32 rx_cpl_reg;			/* 0x8229a004 (Runner B wakeup) */
+++	u32 rx_cpl_val;			/* bswap32(40 + radio_idx) */
+++	u32 tx_cpl_reg;			/* 0x82299004 (Runner A wakeup) */
+++	u32 tx_cpl_val;			/* bswap32(16 + radio_idx) */
+++};
+++
+++struct bcm4908_runner_dhd_ops {
+++	struct module *owner;
+++	void *(*alloc_ring)(struct pci_dev *pdev, size_t size,
+++			    dma_addr_t *dma_handle, u32 *radio_idx_out);
+++	void (*free_ring)(struct pci_dev *pdev, size_t size,
+++			  void *cpu_addr, dma_addr_t dma_handle);
+++	int (*rx_attach)(struct pci_dev *pdev,
+++			 const struct bcm4908_runner_dhd_rx_cfg *cfg,
+++			 struct bcm4908_runner_dhd_wakeup *wakeup_out);
+++	void (*rx_detach)(struct pci_dev *pdev);
+++	void (*if_update)(struct pci_dev *pdev, u8 ifidx,
+++			  struct net_device *ndev);
+++	int (*tx_flowring_create)(struct pci_dev *pdev, u16 flowid,
+++				  u8 ifidx, const u8 da[6], u8 prio,
+++				  dma_addr_t ring_phys, u16 items);
+++	void (*tx_flowring_delete)(struct pci_dev *pdev, u16 flowid);
+++	int (*tx_xmit)(struct pci_dev *pdev, u16 flowid, u8 ifidx,
+++		       u8 prio, struct sk_buff *skb);
+++	int (*setup_tc)(struct net_device *dev, enum tc_setup_type type,
+++			void *type_data);
+++};
+++
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++int bcm4908_runner_dhd_register(const struct bcm4908_runner_dhd_ops *ops);
+++void bcm4908_runner_dhd_unregister(const struct bcm4908_runner_dhd_ops *ops);
+++const struct bcm4908_runner_dhd_ops *bcm4908_runner_dhd_try_get(void);
+++void bcm4908_runner_dhd_put(const struct bcm4908_runner_dhd_ops *ops);
+++int bcm4908_runner_dhd_setup_tc(struct net_device *dev,
+++				enum tc_setup_type type, void *type_data);
+++#else
+++static inline int bcm4908_runner_dhd_register(const struct bcm4908_runner_dhd_ops *ops)
+++{
+++	return -EOPNOTSUPP;
+++}
+++static inline void bcm4908_runner_dhd_unregister(const struct bcm4908_runner_dhd_ops *ops)
+++{
+++}
+++static inline const struct bcm4908_runner_dhd_ops *bcm4908_runner_dhd_try_get(void)
+++{
+++	return NULL;
+++}
+++static inline void bcm4908_runner_dhd_put(const struct bcm4908_runner_dhd_ops *ops)
+++{
+++}
+++static inline int bcm4908_runner_dhd_setup_tc(struct net_device *dev,
+++					      enum tc_setup_type type,
+++					      void *type_data)
+++{
+++	return -EOPNOTSUPP;
+++}
+++#endif
+++
+++#endif /* _LINUX_BCM4908_RUNNER_DHD_H */

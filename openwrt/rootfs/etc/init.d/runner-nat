@@ -1,0 +1,94 @@
+#!/bin/sh /etc/rc.common
+# Start BCM4906 Runner hardware flowtable offload backend once per boot.
+#
+# Runner hardware has no PMB reset sequence yet (the cores cannot be re-enabled
+# after they have run once), so start() runs at most once per boot and stop() is
+# intentionally non-destructive. Hardware NAT offloading itself is toggled live
+# via Firewall -> Routing/NAT Offloading -> Hardware flow offloading
+# (firewall.@defaults[0].flow_offloading=1 and flow_offloading_hw=1).
+
+# brcmfmac acquires Runner DHD hooks at PCIe probe. Register them before
+# /etc/init.d/boot runs kmodloader at S10.
+START=09
+STOP=90
+
+MARKER=/tmp/runner-nat.started
+FWDIR=/lib/firmware/ac86u-runner
+PARAMS=/sys/module/ac86u_runner_nat/parameters
+
+say() { logger -t runner-nat -p "daemon.$1" "$2"; }
+
+start() {
+	local enabled max_flows p5_pause dhd_radio_mask rx_ring f
+
+	if [ -e "$MARKER" ]; then
+		say notice "already attempted this boot (reboot required to restart Runner)"
+		return 0
+	fi
+
+	enabled="$(uci -q get runner_nat.main.enabled)"
+	if [ "$enabled" = "0" ]; then
+		say notice "disabled in /etc/config/runner_nat"
+		return 0
+	fi
+
+	for f in fw_A.bin fw_B.bin fw_C.bin fw_D.bin state.bin; do
+		if [ ! -r "$FWDIR/$f" ]; then
+			say err "missing $FWDIR/$f; leaving Runner off"
+			return 0
+		fi
+	done
+
+	max_flows="$(uci -q get runner_nat.main.max_flows)"
+	p5_pause="$(uci -q get runner_nat.main.p5_pause)"
+	dhd_radio_mask="$(uci -q get runner_nat.main.dhd_radio_mask)"
+	rx_ring="$(uci -q get runner_nat.main.rx_ring)"
+	max_flows="${max_flows:-127}"
+	p5_pause="${p5_pause:-1}"
+	dhd_radio_mask="${dhd_radio_mask:-3}"
+	case "$dhd_radio_mask" in
+		0|1|2|3) ;;
+		*)
+			say warning "invalid dhd_radio_mask, using wired offload only"
+			dhd_radio_mask=0
+			;;
+	esac
+	if [ "$dhd_radio_mask" != 0 ] && [ -d /sys/module/brcmfmac ]; then
+		say warning "brcmfmac already loaded, using wired offload only"
+		dhd_radio_mask=0
+	fi
+
+	# Mark before starting so a failed attempt is never retried in the same boot.
+	mkdir "$MARKER" || return 0
+
+	if [ ! -d "$PARAMS" ] && ! modprobe ac86u_runner_nat; then
+		say err "modprobe ac86u_runner_nat failed, leaving Runner off"
+		return 0
+	fi
+
+	if ! echo "$max_flows" > "$PARAMS/max_flows" ||
+	   ! echo "$p5_pause" > "$PARAMS/p5_pause" ||
+	   ! echo "$dhd_radio_mask" > "$PARAMS/dhd_radio_mask"; then
+		say err "could not configure Runner, skipping enable"
+		return 0
+	fi
+
+	# Frames Runner can hold for Linux (64..1024). Not in the config file, only for comparisons.
+	[ -z "$rx_ring" ] || echo "$rx_ring" > "$PARAMS/rx_ring" || say warning "invalid rx_ring, using the default"
+
+	if echo 1 > "$PARAMS/enable"; then
+		say notice "started (max_flows=$max_flows p5_pause=$p5_pause dhd_radio_mask=$dhd_radio_mask)"
+	else
+		say err "enable failed; leaving Runner off (reboot before retrying)"
+	fi
+}
+
+stop() {
+	say notice "stop is a no-op; toggle Hardware flow offloading in firewall settings (or disable in /etc/config/runner_nat and reboot)"
+	return 0
+}
+
+restart() {
+	say notice "restart is a no-op (Runner cannot re-init without reboot)"
+	return 0
+}

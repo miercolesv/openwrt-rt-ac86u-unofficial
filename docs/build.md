@@ -9,7 +9,8 @@ You need this page only if you want your own image or want to change something. 
 - 30 GB of free space on the Linux machine's own disk.
 - A normal user who may use `sudo`. OpenWrt refuses to build as root.
 - On a PC, the script installs `gcc-multilib`. That removes Ubuntu's cross compilers for other processors, if you have them.
-- About 50 minutes for the first build on GitHub's computers (measured). Your own may take longer. Later builds take less, because only what changed is built again.
+- About 50 minutes for the first build on GitHub's computers (measured with v0.9.0-beta.1). Your own may take longer. Later builds take
+  less, because only what changed is built again.
 
 ## Build on Ubuntu
 
@@ -80,6 +81,7 @@ If the run fails, the artifact **logs** has the build logs.
 | `-j NUMBER` | Number of parallel jobs. Fewer need less memory |
 | `-k` | Recompile the kernel and the Wi-Fi driver first, then make the image |
 | `-f FILE` | Use your own copy of the ASUS firmware, `.zip` or `.w` |
+| `-i IMAGE` | Take the closed files for 160 MHz and hardware NAT from this released image instead of downloading one |
 | `-h` | Show the help |
 
 To build again after a change, run the script again. To start from zero, delete the build folder first.
@@ -93,8 +95,11 @@ If the build fails, the script repeats it step by step and shows the error. The 
 - **ASUS firmware 3.0.0.4.386_52334** from ASUS, about 70 MB. Only one file is taken from it: `cferam.000`, the second stage of the
   bootloader. Every image needs it, and the rescue mode is in it. It belongs to ASUS and Broadcom, so it is not in this repository. Its
   checksum is compared, and it goes into the image unchanged.
-- The firmware of the radios, version 10.10.131.116, from a public mirror of a source release by Zyxel. Its checksum is compared as well.
-  [how-it-works.md](how-it-works.md#the-radio-firmware) says why this version.
+- The firmware for 2.4 GHz, version 10.10.131.116, from a public mirror of a source release by Zyxel. Its checksum is compared as well.
+- **The released image v0.9.3-beta.2** of this project, 17 MB. Six files are taken from it: the firmware for 5 GHz with 160 MHz and WPA3, and ASUS'
+  programs for the hardware NAT with their start values. They belong to Broadcom and ASUS too. `scripts/image.py` has their checksums.
+
+[how-it-works.md](how-it-works.md#the-radio-firmware) says why there are two versions of the radio firmware.
 
 If the download from ASUS fails, get that version from their support page and pass it on:
 
@@ -102,17 +107,31 @@ If the download from ASUS fails, get that version from their support page and pa
 scripts/build.sh -f ~/Downloads/FW_RT-AC86U_300438652334.zip
 ```
 
+## Your image and the released one
+
+The code here has the same kernel, Wi-Fi driver, hardware NAT, dual boot and packages as v0.9.3-beta.3. Some scripts that go into the image
+are newer than in the release:
+
+- `health` and the version of this port in LuCI are only here.
+- The CPU starts at 1800 MHz instead of 1950, and the service that lowers the clock after an error works more cleanly.
+- SQM is set to the `wan` port. It is still off.
+- `one-disk setup` cannot be stopped with Ctrl-C while it starts the update.
+- The release also has `cpufind`, a search for the highest clock.
+
+No image built from here has run on a router yet.
+
 ## Change something
 
 | Folder | What is in it |
 |---|---|
 | `openwrt/patches` | Changes to OpenWrt, applied in the order of their numbers |
-| `openwrt/files` | New files for the OpenWrt source: the CPU clock driver |
+| `openwrt/files` | New packages: the CPU clock driver, the hardware NAT, and dual boot |
 | `openwrt/rootfs` | Files that go into the router's system as they are |
 | `openwrt/config` | Which packages are built in, and the versions of the feeds |
+| `openwrt/radio-wpa3` | The WPA3 addition to the 5 GHz firmware. Not used in a build, because the finished file is downloaded |
 
-Files in the last three folders can be edited directly. Give your image a version of its own in the file [VERSION](../VERSION), for example
-`v0.9.0-beta.1-mine`, so that `health` and LuCI do not show it as the release. Then run the build again.
+Files in `files`, `rootfs` and `config` can be edited directly. Give your image a version of its own in the file [VERSION](../VERSION), for example
+`v0.9.3-beta.3-mine`, so that `health` and LuCI do not show it as the release. Then run the build again.
 
 > [!WARNING]
 > Never replace or change `cferam.000`. The rescue mode is in that file, and without it a router that does not start cannot be repaired
@@ -175,11 +194,11 @@ scripts/compare-images.py OLD.bin NEW.bin
 
 Both take their helper programs from `~/openwrt-rt-ac86u`. If you built elsewhere, add that folder at the end.
 
-This runs the tests of the scripts and services on your computer, without a router, in about half a minute. They need `busybox`,
-`dash` and `gcc`:
+This runs the tests of the scripts and services on your computer, without a router, in about a minute. They need `busybox`, `dash` and `gcc`,
+and `node` for the page in LuCI:
 
 ```bash
-sudo apt-get install -y busybox dash gcc
+sudo apt-get install -y busybox dash gcc nodejs
 ```
 
 ```bash

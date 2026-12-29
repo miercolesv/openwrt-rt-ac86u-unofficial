@@ -5,6 +5,8 @@ For people who want to understand or change the port. You do not need this page 
 - [The hardware](#the-hardware)
 - [The flash](#the-flash)
 - [Why a failed update should not lock you out](#why-a-failed-update-should-not-lock-you-out)
+- [Two installations](#two-installations)
+- [Hardware NAT](#hardware-nat)
 - [The radio firmware](#the-radio-firmware)
 - [Radar channels](#radar-channels)
 - [The CPU clock](#the-cpu-clock)
@@ -57,6 +59,9 @@ and packages get the rest of that slot, about 63 MB.
 The file system on the big disk shows 163 MB, because the flash layer keeps spare blocks for itself. The bootloader, `misc1` and `data` are
 write-protected in both layouts. [full-storage.md](full-storage.md) has the steps.
 
+**With a second installation**, both firmware slots hold one: 8 MiB to start it, and the rest for the system, settings and packages. Nothing else
+changes. The next section says how the router chooses.
+
 ## Why a failed update should not lock you out
 
 The rescue mode is not part of OpenWrt. It is in ASUS' `cferam.000`, the second stage of the bootloader. Every image carries that file
@@ -81,23 +86,70 @@ What of this was tried, and where:
 > Never hold the **WPS** button while turning the router on. According to its code, the bootloader then erases the partition with the
 > calibration of the radios. The rescue mode is the **Reset** button.
 
+## Two installations
+
+The bootloader chooses between the two firmware slots, and `dualboot` only sets what it looks at:
+
+- Each slot has a file `cferam.NNN` with a number. A higher number is newer, and 000 is newer than 999.
+- The `data` partition holds a saved choice: start the newer one, or the older one. If only one slot has something that can start, it takes that.
+
+`dualboot next B` checks both installations first: every start file with its checksum, and every block of both systems. Then it changes the saved
+choice and reads it back. `data` also holds the calibration of the radios, so it is write-protected. A small kernel module opens it for the moment
+of the change and closes it again.
+
+`dualboot setup IMAGE` works in this order:
+
+1. It checks everything that can go wrong before it writes: layout, bad blocks, free memory, the image. The image must have the mark of patch
+   0061. It says that this image can switch back.
+2. It erases the start files in the other slot. From here on the bootloader finds one installation, the running one.
+3. It writes the system and compares it with the image.
+4. It writes the start files, with a number that keeps the running installation the chosen one: one higher if the choice is "older", one lower if
+   it is "newer".
+
+So the power can fail at any of these steps, and the running installation still starts. That was tried in the virtual router, not on the real one.
+
+The rules of the bootloader were read from its code. On the test router it chose as expected each time.
+
+## Hardware NAT
+
+The chip has a packet engine that Broadcom calls Runner: four small processors that forward packets without the CPU. ASUS' firmware uses it, Linux has
+no driver for it. The module `ac86u_runner_nat` in `openwrt/files` is one, written for this port. It loads ASUS' programs into the engine and sets
+it up as ASUS' driver does.
+
+1. The first packets of a connection go through Linux as always: firewall, NAT, all rules.
+2. Linux then hands the connection to its fast path (`flowtable`). The driver writes it into the tables of the engine.
+3. The switch sends the packets of that connection to the engine, which changes the addresses and sends them on, to a cable port or directly to a
+   radio. The CPU does not see them.
+
+Limits: IPv4 with TCP or UDP, no login (PPPoE) and no VLAN on the internet side, 127 connections at once. Linux handles everything else, in software.
+48 MB of memory are set aside for it. The settings are in `/etc/config/runner_nat`. To turn it off, set Flow offloading type to None or to Software
+in LuCI, under Network > Firewall.
+
+The kernel log and `/sys/module/ac86u_runner_nat/parameters/stats` show what it does.
+
 ## The radio firmware
 
 Each radio has a small processor of its own that runs closed software by Broadcom. Linux loads it at every start and talks to it through the
 driver `brcmfmac`. No open replacement is used here.
 
-This port uses version 10.10.131.116. It is part of a public source release by Zyxel for another device. The author of the base port
-found it and chose it, because the version in the usual Linux firmware collection cannot do WPA3 on this chip.
+**2.4 GHz** uses version 10.10.131.116. It is part of a public source release by Zyxel for another device. The author of the base port
+found it and chose it, because the version in the usual Linux firmware collection cannot do WPA3 on this chip. One instruction in it is changed
+(patch 0039): when it ran the 5 GHz radio, beacons went out much too weak if the power was set to a low limit.
 
-One instruction in it is changed (patch 0039). Without the change, 5 GHz beacons go out much too weak when the power is set to a low
-limit, and devices then avoid 5 GHz.
+**5 GHz** uses version 10.10.122.20 from ASUS' GT-AC2900, a router with the same radio chip. It does 160 MHz and
+works with the hardware NAT. Three things were needed for it:
+
+- It keeps part of its program in the memory of the router and expects 1.3 MB for that. **Without patch 0058 it writes over other memory of the
+  router.** The build refuses an image where that patch is missing.
+- It has 160 MHz only in its regulatory table `E0/946`. Patch 0060 and a line in `/etc/modules.conf` choose that one.
+- It came without WPA3. What an access point needs for it was added, see [openwrt/radio-wpa3](../openwrt/radio-wpa3).
 
 **Calibration.** ASUS measured every router in the factory. At the first start OpenWrt reads these values from the `data` partition and gives
 them to the radios. Nothing is written there.
 
-**Power limits.** The firmware contains tables with the allowed channels and power per region. It picks one by the region code in the
-calibration data, not by the country set in LuCI. On the test router that is `E0/962`, a European table. Yours may name another one. The
-kernel log shows it:
+**Power limits.** The firmware contains tables with the allowed channels and power per region, and does not care about the country set in LuCI. The
+2.4 GHz radio picks the table by the region code in the calibration data. On the test router that is `E0/962`, a European table. Yours may name
+another one. The 5 GHz radio is told to use `E0/946`, see above. The kernel log shows both:
 
 ```bash
 ssh root@192.168.1.1 'dmesg | grep "regulatory table"'
@@ -106,7 +158,7 @@ ssh root@192.168.1.1 'dmesg | grep "regulatory table"'
 ## Radar channels
 
 On 5 GHz, channels 52 to 144 are shared with radar. An access point has to listen for a minute before it uses such a channel, and has to
-leave when it hears radar. Channels 120 to 128 are switched off in the table of the test router.
+leave when it hears radar.
 
 The radio firmware can do all of this, but the detector is off until someone turns it on. With the detector off it still reports the check as
 passed. The Linux driver neither turned it on nor passed on what the firmware reports.
@@ -148,7 +200,9 @@ This port builds on `asus-rt-ac86u` by Daaboulex, who got OpenWrt and WPA3 runni
 What is different here:
 
 - **Radar channels** work (0046).
-- **One disk** for the unused flash (0049).
+- **160 MHz** on 5 GHz, with WPA3 (0058 to 0060).
+- **Hardware NAT** for cable and both radios (0052 to 0057).
+- **One disk** for the unused flash (0049), or a **second installation** in it (0061).
 - **WPA3 with newer OpenWrt**: 0043 and 0047 fix what its newer Wi-Fi code broke for these radios. 0023 was reworked.
 - **From cable to Wi-Fi**: the switch learns which devices are on Wi-Fi (0044).
 - **No memory fence around the radios.** The base port allows each radio only its own 32 MiB, and copies every packet through it. 0048 removes
@@ -235,6 +289,24 @@ Files in [openwrt/patches](../openwrt/patches). `brcmfmac` is the Wi-Fi driver, 
 ### Storage
 
 - **0049** One disk, see above. Also write-protects the bootloader.
+- **0061** A mark in the device tree that says: this image can be a second installation.
+
+### Hardware NAT
+
+- **0052** Sets 48 MB of memory aside for the packet engine.
+- **0053** Lets the radios reach the engine over PCIe, to say that they have something for it.
+- **0054** A small part of the kernel through which the three drivers find each other.
+- **0055** `brcmfmac` hands its packet rings to the engine.
+- **0056** The network driver passes on the connections that Linux wants to speed up.
+- **0057** Longer queues for downloads over 5 GHz.
+
+### 160 MHz
+
+- **0058** Gives radio firmware of this kind its own piece of memory.
+- **0059** Looks for firmware for one radio first, so that both can have different versions.
+- **0060** Chooses the regulatory table for each radio.
+
+There are no patches 0050 and 0051.
 
 ## What is added to the system
 
@@ -243,15 +315,21 @@ Files in [openwrt/rootfs](../openwrt/rootfs):
 | File | What it does |
 |---|---|
 | `/usr/sbin/health` | Checks radios, errors, clock, temperature, memory, disk and rescue copy. Changes nothing |
-| `/usr/sbin/one-disk` | Shows the storage, or switches to one disk |
-| `/lib/upgrade/one-disk.sh`, `/lib/preinit/25_one_disk` | The parts of it that run in updates and at the start |
+| `/usr/sbin/one-disk` | Shows the storage, switches to one disk and back |
+| `/lib/upgrade/one-disk.sh`, `/lib/upgrade/one-disk-undo.sh`, `/lib/preinit/25_one_disk` | The parts of it that run in updates and at the start |
+| `/etc/init.d/runner-nat`, `/etc/config/runner_nat` | Starts the hardware NAT before the radios, and its settings |
+| `/etc/hotplug.d/net/60-wifi-offload` | Loads the firewall again when a radio comes on late, or its connections would stay with the CPU |
+| `/etc/hotplug.d/ieee80211/20-wifi160` | Sets 5 GHz to 160 MHz on a new router |
+| `/lib/preinit/82_wifi160` | Names the regulatory table for 5 GHz before the driver is loaded |
 | `/usr/sbin/cpucheck` | Does the CPU calculate correctly? |
 | `/etc/init.d/cpuclock` | Sets the clock and lowers it by 50 MHz after a wrong result, a crash or an early freeze. Does nothing at 1800 |
 | `/etc/init.d/crashlog` | Moves crash records from flash to `/root/crash` and keeps the newest 10 |
 | `/etc/init.d/gro_off` | Turns off GRO, a receive feature that slows this router down |
-| `/etc/uci-defaults/90-flow-offloading` | Turns on software flow offloading, a shortcut for routed connections |
+| `/etc/uci-defaults/90-flow-offloading` | Turns on flow offloading, a shortcut for routed connections, in hardware too |
 | `/etc/uci-defaults/91-cpuclock` | Creates the clock setting with 1800 |
 | `/etc/uci-defaults/92-port-version` | Shows the version of this port in LuCI |
 | `/etc/uci-defaults/93-sqm` | Sets the traffic shaping to the `wan` port. It stays off |
+
+Three packages in [openwrt/files](../openwrt/files) are new too: the CPU clock driver, the hardware NAT, and `dualboot` with its page in LuCI.
 
 Traffic shaping (SQM) does not see offloaded connections. [sqm.md](sqm.md) says how to turn the offloading off.

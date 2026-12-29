@@ -20,24 +20,41 @@ import subprocess
 import sys
 import tempfile
 
-from image import CFERAM_SHA256, build_tools, extract, jffs2_files, unpack_system
+from image import CFERAM_SHA256, CLOSED_FILES, build_tools, extract, jffs2_files, unpack_system
 
 REQUIRED = (
     "lib/modules/{kernel}/brcmfmac.ko",
     "lib/modules/{kernel}/brcmfmac-bca.ko",
     "lib/modules/{kernel}/bcm4908_cpuclock.ko",
+    "lib/modules/{kernel}/ac86u_runner_nat.ko",
+    "lib/modules/{kernel}/ac86u_sel.ko",
     "lib/firmware/brcm/brcmfmac4366c-pcie.asus,rt-ac86u.bin",
     "lib/preinit/25_one_disk",
     "lib/preinit/81_brcmfmac_nvram",
+    "lib/preinit/82_wifi160",
     "lib/upgrade/one-disk.sh",
+    "lib/upgrade/one-disk-undo.sh",
     "sbin/sysupgrade",
+    "usr/lib/ac86u-boot/native",
+    "usr/lib/ac86u-boot/setup",
+    "usr/lib/ac86u-boot/state",
+    "usr/lib/ac86u-boot/worker",
+    "usr/libexec/rpcd/ac86u.boot",
+    "usr/sbin/dualboot",
     "usr/sbin/health",
     "usr/sbin/one-disk",
+    "usr/sbin/ubirename",
+    "usr/sbin/ubiupdatevol",
     "usr/sbin/wpad",
+    "etc/config/runner_nat",
+    "etc/hotplug.d/ieee80211/20-wifi160",
+    "etc/hotplug.d/net/60-wifi-offload",
     "etc/init.d/cpuclock",
     "etc/init.d/crashlog",
     "etc/init.d/gro_off",
+    "etc/init.d/runner-nat",
     "www/luci-static",
+    "www/luci-static/resources/view/system/ac86u-dualboot.js",
 )
 
 failures = []
@@ -71,6 +88,7 @@ def check_device_tree(dtb, folder):
     # The bootloader names the slot in use; both must be there, or the system is not found
     check(dts.count('"brcm,bcm4908-firmware"') == 2, "two firmware slots")
     check(len(re.findall(r"pcie@[45]0000 \{", dts)) == 2, "both radios' PCIe links")
+    check("runner-nat@6000000 {" in dts and '"asus,rt-ac86u-runner-nat"' in dts, "memory for the hardware NAT")
 
 
 def check_kernel(lz):
@@ -103,6 +121,8 @@ def main():
         check(hashlib.sha256(files.get("cferam.000", b"")).hexdigest() == CFERAM_SHA256, "cferam.000 is ASUS' own, unchanged")
         # Updates look for this, unpacked, before they accept an image (/lib/upgrade/one-disk.sh)
         check(b"rt-ac86u-one-disk\0" in raw, "one-disk mark for updates")
+        # "dualboot setup" looks for this one the same way
+        check(b"rt-ac86u-dual-boot\0" in raw, "mark for a second installation")
         if "94908.dtb" in files:
             check_device_tree(files["94908.dtb"], folder)
         if "vmlinux.lz" in files:
@@ -116,6 +136,21 @@ def main():
         for name in REQUIRED:
             name = name.format(kernel=kernel)
             check(os.path.lexists(os.path.join(root, name)), name)
+
+        def content(name):
+            path = os.path.join(root, name)
+            if not os.path.isfile(path):
+                return b""
+            with open(path, "rb") as f:
+                return f.read()
+
+        for name, want in CLOSED_FILES.items():
+            check(hashlib.sha256(content("lib/firmware/" + name)).hexdigest() == want, f"{name} is the right one")
+        # Without its own memory, the 5 GHz firmware writes over the router's (patch 0058)
+        driver = content(f"lib/modules/{kernel}/brcmfmac.ko")
+        check(b"firmware works in host memory" in driver, "the Wi-Fi driver gives that firmware its memory")
+        check(b"regtable" in driver, "the Wi-Fi driver can choose the regulatory table")
+        check(b"option dhd_radio_mask '3'" in content("etc/config/runner_nat"), "hardware NAT for both radios")
         version = os.path.join(root, "etc/port-version")
         check(os.path.isfile(version), "version", open(version).read().strip() if os.path.isfile(version) else "")
 

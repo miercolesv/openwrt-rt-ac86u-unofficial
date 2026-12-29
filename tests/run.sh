@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# All tests that need no router and no virtual machine, about half a minute. Needs bash, dash, busybox and gcc.
+# All tests that need no router and no virtual machine, about a minute. Needs bash, dash, busybox and gcc.
 #
 #   tests/run.sh
 #

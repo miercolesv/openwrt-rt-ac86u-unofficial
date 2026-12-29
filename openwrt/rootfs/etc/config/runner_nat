@@ -1,0 +1,5 @@
+config runner_nat 'main'
+	option enabled '1'
+	option dhd_radio_mask '3'
+	option max_flows '127'
+	option p5_pause '1'

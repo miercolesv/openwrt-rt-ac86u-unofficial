@@ -1,0 +1,223 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] mac80211: brcmfmac: give hostmemucode firmware its host memory
+
+Add patch 903. Without it the GT-AC2900 radio firmware (160 MHz) and
+ASUS's own for this router write over the router's memory.
+
+---
+diff --git a/package/kernel/mac80211/patches/brcm/903-wifi-brcmfmac-pcie-give-hostmemucode-firmware-its-host-memory.patch b/package/kernel/mac80211/patches/brcm/903-wifi-brcmfmac-pcie-give-hostmemucode-firmware-its-host-memory.patch
+new file mode 100644
+index 0000000..6403504
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/903-wifi-brcmfmac-pcie-give-hostmemucode-firmware-its-host-memory.patch
+@@ -0,0 +1,210 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: pcie: give hostmemucode firmware its host memory
++
++Firmware built with "hostmemucode" (ASUS 10.10.122.20 for the BCM4366)
++keeps packet headers and part of its code in the D2H scratch buffer. It
++starts 0x1000 bytes into it with 256 blocks of 3072 bytes and never
++checks the size it was told. With the 8 bytes brcmfmac allocates it
++writes over other memory of the host.
++
++Look for the feature in the text at the end of the firmware and allocate
++the 0x141000 bytes that ASUS's driver allocates. Do it before the
++firmware starts, so that it never runs without the buffer, announce it
++before the rings, and free it only after the device was reset. All other
++firmware gets the 8 bytes it had.
++
++---
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++@@ -255,6 +255,11 @@ static const struct brcmf_firmware_mapping brcmf_pcie_fwnames[] = {
++ #define BRCMF_CONSOLE_WRITEIDX_OFFSET		16
++ 
++ #define BRCMF_DMA_D2H_SCRATCH_BUF_LEN		8
+++/* Firmware built with hostmemucode keeps packet headers and microcode in the
+++ * scratch buffer, at fixed places up to this size, whatever size it is told.
+++ */
+++#define BRCMF_DMA_D2H_SCRATCH_HOSTMEM_LEN	0x141000
+++#define BRCMF_FW_FEATURES_LEN			1024
++ #define BRCMF_DMA_D2H_RINGUPD_BUF_LEN		1024
++ 
++ #define BRCMF_D2H_DEV_D3_ACK			0x00000001
++@@ -312,6 +317,7 @@ struct brcmf_pcie_shared_info {
++ 	u32 ring_info_addr;
++ 	struct brcmf_pcie_console console;
++ 	void *scratch;
+++	u32 scratch_len;
++ 	dma_addr_t scratch_dmahandle;
++ 	void *ringupd;
++ 	dma_addr_t ringupd_dmahandle;
++@@ -1475,7 +1481,7 @@ brcmf_pcie_release_scratchbuffers(struct brcmf_pciedev_info *devinfo)
++ {
++ 	if (devinfo->shared.scratch) {
++ 		dma_free_coherent(&devinfo->pdev->dev,
++-				  BRCMF_DMA_D2H_SCRATCH_BUF_LEN,
+++				  devinfo->shared.scratch_len,
++ 				  devinfo->shared.scratch,
++ 				  devinfo->shared.scratch_dmahandle);
++ 		devinfo->shared.scratch = NULL;
++@@ -1489,20 +1495,75 @@ brcmf_pcie_release_scratchbuffers(struct brcmf_pciedev_info *devinfo)
++ 	}
++ }
++ 
++-static int brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
+++/* The features firmware was built with are in the text at its end */
+++static bool brcmf_pcie_fw_has_feature(const struct firmware *fw,
+++				      const char *feature)
+++{
+++	size_t len = strlen(feature);
+++	size_t i = fw->size > BRCMF_FW_FEATURES_LEN ?
+++		   fw->size - BRCMF_FW_FEATURES_LEN : 0;
+++
+++	for (; i + len <= fw->size; i++)
+++		if (!memcmp(fw->data + i, feature, len))
+++			return true;
+++
+++	return false;
+++}
+++
+++/* Has to succeed before the firmware starts: one that needs the large buffer
+++ * writes to it without checking that there is one.
+++ */
+++static int brcmf_pcie_alloc_scratchbuffers(struct brcmf_pciedev_info *devinfo,
+++					   const struct firmware *fw)
++ {
++ 	struct brcmf_bus *bus = dev_get_drvdata(&devinfo->pdev->dev);
+++	u32 len = BRCMF_DMA_D2H_SCRATCH_BUF_LEN;
+++
+++	if (brcmf_pcie_fw_has_feature(fw, "-hostmemucode"))
+++		len = BRCMF_DMA_D2H_SCRATCH_HOSTMEM_LEN;
+++
+++	/* A restart of the firmware takes the buffers it had */
+++	if (devinfo->shared.scratch && devinfo->shared.scratch_len != len)
+++		brcmf_pcie_release_scratchbuffers(devinfo);
+++
+++	if (!devinfo->shared.scratch) {
+++		devinfo->shared.scratch =
+++			dma_alloc_coherent(&devinfo->pdev->dev, len,
+++					   &devinfo->shared.scratch_dmahandle,
+++					   GFP_KERNEL);
+++		if (!devinfo->shared.scratch)
+++			goto fail;
+++		devinfo->shared.scratch_len = len;
+++	}
+++
+++	if (!devinfo->shared.ringupd) {
+++		devinfo->shared.ringupd =
+++			dma_alloc_coherent(&devinfo->pdev->dev,
+++					   BRCMF_DMA_D2H_RINGUPD_BUF_LEN,
+++					   &devinfo->shared.ringupd_dmahandle,
+++					   GFP_KERNEL);
+++		if (!devinfo->shared.ringupd)
+++			goto fail;
+++	}
+++
+++	memset(devinfo->shared.scratch, 0, len);
+++	memset(devinfo->shared.ringupd, 0, BRCMF_DMA_D2H_RINGUPD_BUF_LEN);
+++	if (len != BRCMF_DMA_D2H_SCRATCH_BUF_LEN)
+++		brcmf_info("firmware works in host memory, giving it %u KiB\n",
+++			   len / 1024);
+++	return 0;
+++
+++fail:
+++	brcmf_err(bus, "Allocating scratch buffers failed\n");
+++	brcmf_pcie_release_scratchbuffers(devinfo);
+++	return -ENOMEM;
+++}
+++
+++static void brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
+++{
++ 	u64 address;
++ 	u32 addr;
++ 
++-	devinfo->shared.scratch =
++-		dma_alloc_coherent(&devinfo->pdev->dev,
++-				   BRCMF_DMA_D2H_SCRATCH_BUF_LEN,
++-				   &devinfo->shared.scratch_dmahandle,
++-				   GFP_KERNEL);
++-	if (!devinfo->shared.scratch)
++-		goto fail;
++-
++ 	addr = devinfo->shared.tcm_base_address +
++ 	       BRCMF_SHARED_DMA_SCRATCH_ADDR_OFFSET;
++ 	address = (u64)devinfo->shared.scratch_dmahandle;
++@@ -1510,15 +1571,7 @@ static int brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
++ 	brcmf_pcie_write_tcm32(devinfo, addr + 4, address >> 32);
++ 	addr = devinfo->shared.tcm_base_address +
++ 	       BRCMF_SHARED_DMA_SCRATCH_LEN_OFFSET;
++-	brcmf_pcie_write_tcm32(devinfo, addr, BRCMF_DMA_D2H_SCRATCH_BUF_LEN);
++-
++-	devinfo->shared.ringupd =
++-		dma_alloc_coherent(&devinfo->pdev->dev,
++-				   BRCMF_DMA_D2H_RINGUPD_BUF_LEN,
++-				   &devinfo->shared.ringupd_dmahandle,
++-				   GFP_KERNEL);
++-	if (!devinfo->shared.ringupd)
++-		goto fail;
+++	brcmf_pcie_write_tcm32(devinfo, addr, devinfo->shared.scratch_len);
++ 
++ 	addr = devinfo->shared.tcm_base_address +
++ 	       BRCMF_SHARED_DMA_RINGUPD_ADDR_OFFSET;
++@@ -1528,12 +1581,6 @@ static int brcmf_pcie_init_scratchbuffers(struct brcmf_pciedev_info *devinfo)
++ 	addr = devinfo->shared.tcm_base_address +
++ 	       BRCMF_SHARED_DMA_RINGUPD_LEN_OFFSET;
++ 	brcmf_pcie_write_tcm32(devinfo, addr, BRCMF_DMA_D2H_RINGUPD_BUF_LEN);
++-	return 0;
++-
++-fail:
++-	brcmf_err(bus, "Allocating scratch buffers failed\n");
++-	brcmf_pcie_release_scratchbuffers(devinfo);
++-	return -ENOMEM;
++ }
++ 
++ 
++@@ -1652,7 +1699,6 @@ static int brcmf_pcie_reset(struct device *dev)
++ 	brcmf_detach(dev);
++ 
++ 	brcmf_pcie_release_irq(devinfo);
++-	brcmf_pcie_release_scratchbuffers(devinfo);
++ 	brcmf_pcie_stop_for_runner(devinfo);
++ 	brcmf_pcie_release_ringbuffers(devinfo);
++ 	brcmf_pcie_reset_device(devinfo);
++@@ -2270,17 +2316,23 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
++ 	 */
++ 	brcmf_pcie_adjust_ramsize(devinfo, (u8 *)fw->data, fw->size);
++ 
+++	ret = brcmf_pcie_alloc_scratchbuffers(devinfo, fw);
+++	if (ret) {
+++		release_firmware(fw);
+++		brcmf_fw_nvram_free(nvram);
+++		goto fail;
+++	}
+++
++ 	ret = brcmf_pcie_download_fw_nvram(devinfo, fw, nvram, nvram_len);
++ 	if (ret)
++ 		goto fail;
++ 
++ 	devinfo->state = BRCMFMAC_PCIE_STATE_UP;
++ 
++-	ret = brcmf_pcie_init_ringbuffers(devinfo);
++-	if (ret)
++-		goto fail;
+++	/* Before the rings: they are what the firmware waits for */
+++	brcmf_pcie_init_scratchbuffers(devinfo);
++ 
++-	ret = brcmf_pcie_init_scratchbuffers(devinfo);
+++	ret = brcmf_pcie_init_ringbuffers(devinfo);
++ 	if (ret)
++ 		goto fail;
++ 
++@@ -2737,10 +2789,10 @@ brcmf_pcie_remove(struct pci_dev *pdev)
++ 	kfree(bus);
++ 
++ 	brcmf_pcie_release_irq(devinfo);
++-	brcmf_pcie_release_scratchbuffers(devinfo);
++ 	brcmf_pcie_stop_for_runner(devinfo);
++ 	brcmf_pcie_release_ringbuffers(devinfo);
++ 	brcmf_pcie_reset_device(devinfo);
+++	brcmf_pcie_release_scratchbuffers(devinfo);
++ 	brcmf_pcie_release_resource(devinfo);
++ 	release_firmware(devinfo->clm_fw);
++ 	release_firmware(devinfo->txcap_fw);

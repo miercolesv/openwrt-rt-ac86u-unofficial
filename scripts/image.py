@@ -11,6 +11,18 @@ import zlib
 # every image unchanged.
 CFERAM_SHA256 = "6427360d3e10d507da1195ccfe1c8343fd8c187b068e1d1011f5f59945bc4b12"
 
+# Closed files of Broadcom and ASUS below /lib/firmware that OpenWrt does not have, see get-firmware.py
+CLOSED_FILES = {
+    # ASUS' programs for the four cores of the packet engine, and what they expect in its memory at the start
+    "ac86u-runner/fw_A.bin": "2c15f2ebfbe24ec0c422bc3b3e87f7f5d28246e25c49edbf20150d582bee931f",
+    "ac86u-runner/fw_B.bin": "6fd6971aeb1da1420a457cc3386b9349a1a68aa29d1572033ccee936dc2cab48",
+    "ac86u-runner/fw_C.bin": "34152f0245ebbea903e8a712476bf71afb3a33d353c4758814f558db99af1930",
+    "ac86u-runner/fw_D.bin": "e2e995933ca7f04fb873a1ad25eb08e3e5401f9227611b27aa344057bcf9e917",
+    "ac86u-runner/state.bin": "448d639d207c50a010dcc3aed9db331ac6386e73857b1cd19d707bf0595d6a8b",
+    # Broadcom's radio firmware 10.10.122.20 from ASUS' GT-AC2900, with WPA3 added (openwrt/radio-wpa3)
+    "brcm/brcmfmac4366c-pcie.asus,rt-ac86u-pci1.bin": "467bc65e6a2e077c205e543a8e1e57ac244d1413ccee902fc79601b5fb2d8977",
+}
+
 BLOCK = 0x20000
 
 

@@ -1,12 +1,38 @@
 # What was tested
 
-State of 23 December 2026. Three lists: tested on a real router, tested in a virtual one, not tested.
+State of 29 December 2026. First what was tested with v0.9.3-beta.1 to beta.3, then the older tests, and what was **not** tested.
 
-> [!IMPORTANT]
-> **This release has not run on a real router yet.** The tests below ran on earlier builds. The last of them, called "last test build"
-> here, has the same patches and packages as v0.9.0-beta.1.
+## v0.9.3-beta.1 to beta.3 on a real router
 
-What this release changes against the last test build:
+One RT-AC86U, 28 and 29 December 2026. This port has not been tried on any other router. beta.2 adds WPA3 at 160 MHz to beta.1, beta.3 adds
+`dualboot setup` to beta.2. Nothing else in the image changed.
+
+| What | Result |
+|---|---|
+| Updates with `sysupgrade`, from beta.1 up to beta.3 | Settings kept, the router came back by itself |
+| 5 GHz at 160 MHz, channel 36, after a restart | On the air after the radar check |
+| Simulated radar at 160 MHz | Left the channel |
+| WPA3 at 160 MHz | Two devices logged in, link up to 1733 Mbit/s |
+| Hardware NAT, cable to 5 GHz | 99 % of a speed test went past the CPU, both cores at 5 % or less |
+| `dualboot setup --confirm` over an older installation, from A | Less than a minute, both installations complete afterwards, A still chosen |
+| Start of the new B, and back to A | Both worked at the first try |
+
+Downloads with `iperf3`, computer on 5 GHz close to the router, server at the WAN port, 10 seconds each, median of the runs:
+
+| 5 GHz | 1 connection | 4 connections |
+|---|---|---|
+| 160 MHz, WPA2 (beta.1) | 933 Mbit/s | 929 Mbit/s |
+| 160 MHz, WPA3 (the firmware of beta.2 and beta.3) | 901 Mbit/s | 910 Mbit/s |
+
+**An image built from this repository has not run on a router.** It has the same kernel, drivers and packages as beta.3, and
+[some other scripts](build.md#your-image-and-the-released-one).
+
+## Older tests: v0.9.0-beta.1
+
+All on 23 December 2026. That release itself has not run on a real router. The tests ran on builds before it. The last of them, called "last test
+build" here, has the same patches and packages. They were not repeated with the newer releases.
+
+What v0.9.0-beta.1 changed against the last test build:
 
 - The `health` command is new.
 - The version of the port is shown in the system.
@@ -15,10 +41,6 @@ What this release changes against the last test build:
 - The service that lowers the clock leaves a note that says why, and it stops and restarts more cleanly. Tested in simulation only.
 - The CPU runs at 1800 MHz unless you change it. The last test build came with 1950 by default, and the test router was set to 2000.
 - A search for the highest clock and a check for files of older test builds were removed.
-
-## On a real router
-
-One RT-AC86U, all on 23 December 2026, kernel 6.18.68. This port has not been tried on any other router.
 
 ### Last test build
 
@@ -87,7 +109,7 @@ An emulator runs the unchanged system and update tools of the real image, with a
 four bad blocks. The kernel is the same version with the emulator's console added. There are no radios, no switch, no bootloader and no real
 flash driver.
 
-The last test build passed all of these on 23 December 2026, and so did a first build of this release:
+The last test build passed all of these on 23 December 2026, and so did a first build of v0.9.0-beta.1:
 
 - First install next to the ASUS firmware, then one disk
 - Update from an older build
@@ -98,8 +120,18 @@ The last test build passed all of these on 23 December 2026, and so did a first 
 - Rescue upload to either firmware slot, then one disk again
 - Refusal of an older image that could not start with one disk
 
-After that first build, `health`, `cpucheck`, `one-disk`, the service that lowers the clock, and the SQM setting were changed once more.
-**The final image has not been through it yet.**
+After that, `health`, `cpucheck`, `one-disk`, the service that lowers the clock, and the SQM setting were changed once more.
+**The final v0.9.0-beta.1 has not been through it.**
+
+`dualboot setup` and the switch ran in a virtual router too, with the system of an earlier image and this version of the command:
+
+- Second installation next to something like the ASUS firmware, after a rescue upload
+- Over an existing pair, from A and from B, and updates of each half afterwards
+- Power cut at each write, and Ctrl-C
+- Refusal of a wrong image, an older one, and with too little memory
+
+There the choice of the bootloader is imitated from its code. The test needs a kernel of its own and is not in this repository yet.
+`tests/dualboot` does most of it with files as flash.
 
 `health` ran there too and reported only the two missing radios. What it says in other states, and the service that lowers the CPU clock,
 were tested on a computer with stand-ins for the router's parts. All cases passed. You can repeat that with `tests/run.sh`, see
@@ -109,8 +141,12 @@ were tested on a computer with stand-ins for the router's parts. All cases passe
 
 **Installing and updating**
 
-- This release on a real router.
+- A first install of v0.9.3-beta.1, beta.2 or beta.3 through the rescue mode. All three came as updates.
+- An image built from this repository on a router.
+- The settings a new or reset router gets on 5 GHz (160 MHz, 12 dBm). Tested with stand-ins only.
 - Any other RT-AC86U or RT-AC2900, or another hardware revision.
+- `dualboot setup` next to the ASUS firmware, over an empty half, from B, or with a power cut on a real router.
+- `one-disk undo` more than once on a real router.
 - Installing from the web page of the ASUS or Merlin firmware. It was tried once with a very early build, and the router did not come up.
   Use the rescue mode.
 - Going back to the ASUS or Merlin firmware from the one-disk layout. Both were put back through the rescue mode earlier, before
@@ -123,7 +159,9 @@ were tested on a computer with stand-ins for the router's parts. All cases passe
 **Wi-Fi**
 
 - Real radar. The simulated one starts behind the detector.
-- Radar channels other than 52 and 100 as the main channel.
+- Radar channels other than 36 at 160 MHz, and 52 and 100 at 80, as the main channel.
+- WPA3 at 160 MHz with a wrong password, with a device that knows only WPA2, or without WPA2 beside it.
+- The real power on 5 GHz with the table `E0/946`.
 - Wrong WPA3 passwords since patch 0047. That they do no harm is concluded from the code.
 - A device that keeps its address when it moves from cable to Wi-Fi (patch 0044). The computer in the test had two addresses.
 - Speed and load with and without the memory fence.

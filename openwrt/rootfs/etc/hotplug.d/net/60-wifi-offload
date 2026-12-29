@@ -1,0 +1,20 @@
+# The firewall lists the network ports for offloading by name, when it is loaded. A radio on a channel with a radar check joins the bridge
+# a minute or more later, and a radio that starts again has a new name: its connections would stay with the processor.
+# So: wait until the port is in a bridge, and load the firewall again if the port is not in the list.
+case "$ACTION $INTERFACE" in "add phy"*-ap*) ;; *) exit 0 ;; esac
+[ "$(uci -q get firewall.@defaults[0].flow_offloading)" = 1 ] || exit 0
+(
+	N="${SYS:-}/sys/class/net/$INTERFACE"; n=0
+	# 11 minutes: the radar check on channels 120 to 128 takes 10
+	while [ $n -lt 330 ] && [ -e "$N" ]; do
+		sleep 2; n=$((n + 1))
+		[ -e "$N/brport" ] || continue
+		list="$(nft list flowtables 2>/dev/null)"
+		case "$list" in
+		*"\"$INTERFACE\""*) exit 0 ;;
+		*devices*)
+			logger -t firewall "Reloading firewall: $INTERFACE is not in its list for offloading"
+			fw4 -q reload; exit 0 ;;
+		esac
+	done
+) >/dev/null 2>&1 </dev/null &

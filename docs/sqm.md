@@ -7,7 +7,7 @@ The router has a fast path that has to be turned off first. Otherwise SQM does n
 
 ## 1. Turn the fast path off
 
-The router passes known connections through a fast path that SQM cannot see.
+The router passes known connections through a fast path, in hardware where it can. SQM cannot see them.
 
 In LuCI, open Network > Firewall. Under Routing/NAT Offloading, set Flow offloading type to **None**, then Save & Apply.
 
@@ -28,4 +28,4 @@ Open Network > SQM QoS.
   been measured.
 - If the ping stays low under load anyway, leave SQM off.
 
-To go back, untick it and set Flow offloading type to **Software flow offloading** again.
+To go back, untick it and set Flow offloading type to **Hardware flow offloading** again.

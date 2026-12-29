@@ -1,0 +1,7 @@
+{
+  "ac86u-dualboot": {
+    "description": "View RT-AC86U slots and manage the persistent boot preference",
+    "read": { "ubus": { "ac86u.boot": [ "status" ] } },
+    "write": { "ubus": { "ac86u.boot": [ "prepareA", "prepareB", "rebootA", "rebootB" ] } }
+  }
+}

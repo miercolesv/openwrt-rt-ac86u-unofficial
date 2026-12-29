@@ -1,10 +1,14 @@
 # Run the CPU faster
 
-Optional, and **off by default**. The CPU runs at 1800 MHz, as with the ASUS firmware. You can set it higher.
+ASUS runs the CPU at 1800 MHz. You can set it higher.
+
+> [!IMPORTANT]
+> **The released images v0.9.3-beta.1 to beta.3 start with 1950 MHz**, on a router where no speed was set before. If you do not want that,
+> [turn it off](#turn-it-off). An image you [build yourself](build.md) starts with 1800.
 
 ## Is it worth it?
 
-Mostly not. Routing reaches the full speed of a 1 Gbit/s line by cable at 1800 MHz already. A faster CPU helps where the CPU is the limit,
+Mostly not. Routing reaches the full speed of a 1 Gbit/s line at 1800 MHz already, and hardware NAT hardly needs the CPU. A faster CPU helps where the CPU is the limit,
 for example with a VPN. ChaCha20, the encryption of WireGuard, was **about 17 % faster at 2100 MHz**. That speed turned out to be too
 high, so expect less.
 
@@ -43,10 +47,10 @@ ssh root@192.168.1.1 cpucheck 60
 - The router freezes: this is too fast too. Turn it off and on, and set a lower speed right away. Otherwise it goes on with almost the same
   speed, or the same.
 
-**4.** See whether the speed is really set, and how warm the router is:
+**4.** See whether the speed is really set, in MHz, and how warm the router is, in thousandths of a degree:
 
 ```bash
-ssh root@192.168.1.1 health
+ssh root@192.168.1.1 'cat /sys/module/bcm4908_cpuclock/parameters/mhz /sys/class/thermal/thermal_zone0/temp'
 ```
 
 **5.** Repeat 2 to 4 with 1900, 1950 and 2000, always 50 more.
@@ -67,7 +71,7 @@ good, when
 - the last run ended in a crash,
 - the last run ended within 10 minutes. Pulling the plug in that time counts too, a normal restart does not.
 
-`health` then says `BAD` and why. To clear that, set a speed again as in step 2.
+The system log says why. `health` says it too, if the image has that command. To clear that, set a speed again as in step 2.
 
 This makes it safer, not safe: an error between two tests goes unnoticed. It has been tested with a simulation, not with a real error on a
 real router.

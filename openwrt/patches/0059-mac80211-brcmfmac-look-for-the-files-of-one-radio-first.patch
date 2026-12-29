@@ -1,0 +1,47 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] mac80211: brcmfmac: look for the files of one radio first
+
+Add patch 904, so that 5 GHz can run another firmware than 2.4 GHz.
+Without such a file nothing changes.
+
+---
+diff --git a/package/kernel/mac80211/patches/brcm/904-wifi-brcmfmac-pcie-look-for-files-of-one-radio-first.patch b/package/kernel/mac80211/patches/brcm/904-wifi-brcmfmac-pcie-look-for-files-of-one-radio-first.patch
+new file mode 100644
+index 0000000..4fd5730
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/904-wifi-brcmfmac-pcie-look-for-files-of-one-radio-first.patch
+@@ -0,0 +1,34 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: pcie: look for the files of one radio first
++
++A router can have two radios with the same chip that need different
++firmware. Ask for <base>.<board>-pci<domain>.<ext> before
++<base>.<board>.<ext>, for example
++brcmfmac4366c-pcie.asus,rt-ac86u-pci1.bin.
++
++---
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++@@ -2474,8 +2474,21 @@ brcmf_pcie_prepare_fw_request(struct brcmf_pciedev_info *devinfo)
++ 			return NULL;
++ 		}
++ 	} else {
+++		const char **bt = fwreq->board_types;
+++
++ 		brcmf_dbg(PCIE, "Board: %s\n", devinfo->settings->board_type);
++-		fwreq->board_types[0] = devinfo->settings->board_type;
+++
+++		/* Files for one of several radios of a board come first.
+++		 * Example: asus,rt-ac86u-pci1
+++		 */
+++		if (devinfo->settings->board_type)
+++			*bt = devm_kasprintf(&devinfo->pdev->dev, GFP_KERNEL,
+++					     "%s-pci%d",
+++					     devinfo->settings->board_type,
+++					     pci_domain_nr(devinfo->pdev->bus));
+++		if (*bt)
+++			bt++;
+++		*bt = devinfo->settings->board_type;
++ 	}
++ 
++ 	return fwreq;

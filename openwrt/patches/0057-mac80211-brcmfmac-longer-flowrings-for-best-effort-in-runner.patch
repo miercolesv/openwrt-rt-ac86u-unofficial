@@ -1,0 +1,128 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] mac80211: brcmfmac: longer flowrings for best effort in Runner
+
+Add patch 902: 1024 instead of 512 entries for downloads to 5 GHz
+stations, when ac86u_runner_nat has room for them.
+
+---
+diff --git a/package/kernel/mac80211/patches/brcm/902-wifi-brcmfmac-longer-flowrings-for-best-effort-in-runner.patch b/package/kernel/mac80211/patches/brcm/902-wifi-brcmfmac-longer-flowrings-for-best-effort-in-runner.patch
+new file mode 100644
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/902-wifi-brcmfmac-longer-flowrings-for-best-effort-in-runner.patch
+@@ -0,0 +1,116 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: longer flowrings for best effort in Runner
++
++Runner drops a frame when the flowring is full. With 512 entries that
++happens as soon as a download through the router is faster than the
++radio. Ask the provider for 1024 entries first, for best effort to one
++station. It has room for a few on 5 GHz and refuses otherwise, then the
++flowring gets its usual length. If the radio does not accept the length,
++all following flowrings are 512 long as well.
++
++---
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
++@@ -263,6 +263,7 @@ struct brcmf_msgbuf {
++ 	bool tx_llcsnap;
++ 	bool runner_dhd_rx_on;
++ 	bool runner_dhd_tx_on;
+++	bool runner_dhd_no_long;
++ 	DECLARE_BITMAP(runner_dhd_flowrings, 512);
++ 	u32 rxbufpost;
++ 
++@@ -577,7 +578,8 @@ brcmf_msgbuf_remove_flowring(struct brcmf_msgbuf *msgbuf, u16 flowid)
++ 
++ 	brcmf_dbg(MSGBUF, "Removing flowring %d\n", flowid);
++ 
++-	dma_sz = BRCMF_H2D_TXFLOWRING_MAX_ITEM * BRCMF_H2D_TXFLOWRING_ITEMSIZE;
+++	dma_sz = brcmf_commonring_n_items(msgbuf->flowrings[flowid]) *
+++		 BRCMF_H2D_TXFLOWRING_ITEMSIZE;
++ 	dma_buf = msgbuf->flowrings[flowid]->buf_addr;
++ #if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
++ 	if (flowid < 512 && test_and_clear_bit(flowid, msgbuf->runner_dhd_flowrings) &&
++@@ -646,6 +648,7 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
++ 	void *ret_ptr;
++ 	u32 flowid;
++ 	void *dma_buf;
+++	u16 items = BRCMF_H2D_TXFLOWRING_MAX_ITEM;
++ 	u32 dma_sz;
++ 	u64 address;
++ 	int err;
++@@ -656,9 +659,24 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
++ 	if (msgbuf->runner_dhd_tx_on && flowid < 512 &&
++ 	    drvr->bus_if->msgbuf && drvr->bus_if->msgbuf->runner_dhd_ops) {
++ 		u32 ridx;
++-		dma_buf = drvr->bus_if->msgbuf->runner_dhd_ops->alloc_ring(
++-			to_pci_dev(drvr->bus_if->dev), dma_sz,
++-			&msgbuf->flowring_dma_handle[flowid], &ridx);
+++
+++		/* Best effort to one station first asks for a longer ring.
+++		 * Runner has room for a few and only on 5 GHz.
+++		 */
+++		dma_buf = NULL;
+++		if (!msgbuf->runner_dhd_no_long &&
+++		    !brcmf_flowring_tid(msgbuf->flow, flowid) &&
+++		    !is_multicast_ether_addr(work->da))
+++			dma_buf = drvr->bus_if->msgbuf->runner_dhd_ops->alloc_ring(
+++				to_pci_dev(drvr->bus_if->dev),
+++				BRCMF_H2D_TXFLOWRING_LONG_ITEM * BRCMF_H2D_TXFLOWRING_ITEMSIZE,
+++				&msgbuf->flowring_dma_handle[flowid], &ridx);
+++		if (dma_buf)
+++			items = BRCMF_H2D_TXFLOWRING_LONG_ITEM;
+++		else
+++			dma_buf = drvr->bus_if->msgbuf->runner_dhd_ops->alloc_ring(
+++				to_pci_dev(drvr->bus_if->dev), dma_sz,
+++				&msgbuf->flowring_dma_handle[flowid], &ridx);
++ 		if (dma_buf)
++ 			set_bit(flowid, msgbuf->runner_dhd_flowrings);
++ 	} else
++@@ -672,8 +690,7 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
++ 		return BRCMF_FLOWRING_INVALID_ID;
++ 	}
++ 
++-	brcmf_commonring_config(msgbuf->flowrings[flowid],
++-				BRCMF_H2D_TXFLOWRING_MAX_ITEM,
+++	brcmf_commonring_config(msgbuf->flowrings[flowid], items,
++ 				BRCMF_H2D_TXFLOWRING_ITEMSIZE, dma_buf);
++ 
++ 	commonring = msgbuf->commonrings[BRCMF_H2D_MSGRING_CONTROL_SUBMIT];
++@@ -698,7 +715,7 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
++ 	address = (u64)msgbuf->flowring_dma_handle[flowid];
++ 	create->flow_ring_addr.high_addr = cpu_to_le32(address >> 32);
++ 	create->flow_ring_addr.low_addr = cpu_to_le32(address & 0xffffffff);
++-	create->max_items = cpu_to_le16(BRCMF_H2D_TXFLOWRING_MAX_ITEM);
+++	create->max_items = cpu_to_le16(items);
++ 	create->len_item = cpu_to_le16(BRCMF_H2D_TXFLOWRING_ITEMSIZE);
++ 
++ 	brcmf_dbg(MSGBUF, "Send Flow Create Req flow ID %d for peer %pM prio %d ifindex %d\n",
++@@ -1418,6 +1435,10 @@ brcmf_msgbuf_process_flow_ring_create_response(struct brcmf_msgbuf *msgbuf,
++ 
++ 	if (status) {
++ 		bphy_err(drvr, "Flowring creation failed, code %d\n", status);
+++		/* The next frame creates it again, then with the usual length */
+++		if (brcmf_commonring_n_items(msgbuf->flowrings[flowid]) >
+++		    BRCMF_H2D_TXFLOWRING_MAX_ITEM)
+++			msgbuf->runner_dhd_no_long = true;
++ 		brcmf_msgbuf_remove_flowring(msgbuf, flowid);
++ 		return;
++ 	}
++@@ -1441,7 +1462,7 @@ brcmf_msgbuf_process_flow_ring_create_response(struct brcmf_msgbuf *msgbuf,
++ 				to_pci_dev(drvr->bus_if->dev), flowid,
++ 				hash->ifidx, hash->mac, hash->fifo < 4 ? fifo_prio[hash->fifo] : 0,
++ 				msgbuf->flowring_dma_handle[flowid],
++-				BRCMF_H2D_TXFLOWRING_MAX_ITEM);
+++				brcmf_commonring_n_items(msgbuf->flowrings[flowid]));
++ 		if (err) {
++ 			bphy_err(drvr, "Runner rejected flowring %u: %d\n", flowid, err);
++ 			brcmf_msgbuf_delete_flowring(drvr, flowid);
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.h
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.h
++@@ -13,6 +13,7 @@
++ #define BRCMF_D2H_MSGRING_TX_COMPLETE_MAX_ITEM		1024
++ #define BRCMF_D2H_MSGRING_RX_COMPLETE_MAX_ITEM		1024
++ #define BRCMF_H2D_TXFLOWRING_MAX_ITEM			512
+++#define BRCMF_H2D_TXFLOWRING_LONG_ITEM			1024
++ 
++ #define BRCMF_H2D_MSGRING_CONTROL_SUBMIT_ITEMSIZE	40
++ #define BRCMF_H2D_MSGRING_RXPOST_SUBMIT_ITEMSIZE	32

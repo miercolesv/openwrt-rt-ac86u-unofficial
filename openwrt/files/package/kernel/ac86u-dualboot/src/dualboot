@@ -1,0 +1,66 @@
+#!/bin/sh
+# Two installations on an RT-AC86U: look, switch, and set up the second one. No automatic reboot.
+set -eu
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+worker=/usr/lib/ac86u-boot/worker
+lock=/tmp/ac86u_sel
+die() { echo "dualboot: $*" >&2; exit 1; }
+usage() {
+    cat >&2 <<'E'
+Usage: dualboot status              which installation runs, and which one starts next
+       dualboot list | verify       both slots | check both installations
+       dualboot next A | next B     start this one from now on (short: dualboot A | B)
+       dualboot setup IMAGE         put a second installation into the slot that is not running:
+                                    only checks. With --confirm behind it, erases that slot and writes it
+E
+    exit 2
+}
+[ "$#" -gt 0 ] || usage
+case "$1" in
+ A|B) [ "$#" = 1 ] || usage; set -- next "$1" ;;
+ status|list|verify) [ "$#" = 1 ] || usage ;;
+ next) [ "$#" = 2 ] || usage; case "$2" in A|B) ;; *) usage ;; esac ;;
+ setup)
+    case "$#" in 2) ;; 3) [ "$3" = --confirm ] || usage ;; *) usage ;; esac
+    case "$2" in -*) usage ;; esac ;;
+ *) usage ;;
+esac
+[ ! -e "$lock" ] || die 'boot operation busy or interrupted'
+[ ! -e /tmp/ac86u-boot.reboot ] || die 'reboot pending'
+if [ -e /tmp/ac86u-boot.failed ]; then
+    [ "$1" = status ] || die 'previous failure, inspect /tmp/ac86u-boot.log before proceeding'
+    echo 'WARNING: last operation failed. Do not reboot until checked.' >&2
+fi
+case "$1" in
+ status) "$worker" summary || die 'unsupported layout or selector' ;;
+ list) "$worker" list || die 'no second installation, or unsupported layout' ;;
+ verify) "$worker" verify || die 'verification failed, do not switch' ;;
+ setup)
+    mkdir "$lock" 2>/dev/null || die 'lock unavailable'
+    # The worker removes the lock, also when this terminal is closed meanwhile.
+    exec "$worker" setup "$2" ${3+"$3"} ;;
+ next)
+    mkdir "$lock" 2>/dev/null || die 'lock unavailable'
+    # Keep read-only checks separate from the worker transaction.
+    op=prepare
+    if ! summary=$("$worker" summary); then
+        rmdir "$lock"; die 'unsupported layout or selector'
+    fi
+    case "$summary" in
+        *'dualboot setup'*) rmdir "$lock"; echo "$summary"; exit 1 ;;
+        *"Next $2 "*) rmdir "$lock"; echo "Slot $2 is already selected."; exit 0 ;;
+        "Running $2 "*)
+            if ! "$worker" status >/dev/null; then rmdir "$lock"; die 'unknown pending preference'; fi
+            op=cancel ;;
+    esac
+    if ! "$worker" verify; then rmdir "$lock"; die 'verification failed, unchanged'; fi
+    # The worker owns cleanup from here. Avoid retaining an SSH output pipe.
+    trap '' HUP
+    "$worker" "$op$2" </dev/null >"$lock/log" 2>&1 || die 'selection failed, check status and logs before any reboot'
+    [ ! -e /tmp/ac86u-boot.failed ] && [ ! -e "$lock" ] || die 'cleanup failed, do not reboot'
+    "$worker" status >/dev/null || die 'readback failed, do not reboot'
+    "$worker" summary
+    if [ "$op" = cancel ]; then echo "Kept slot $2. No reboot needed."; exit 0; fi
+    echo "Slot $2 selected persistently. Run reboot separately when ready." ;;
+esac

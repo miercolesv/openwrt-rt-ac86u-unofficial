@@ -1,0 +1,13 @@
+# 5 GHz runs the firmware of the GT-AC2900 (docs/wifi.md), which has 160 MHz only with the regulatory table E0/946. Name that table for the
+# driver before it is loaded, also when an update brings back an older /etc/modules.conf. Any table named there by hand stays.
+wifi160_regtable() {
+	local conf="${SYS:-}/etc/modules.conf"
+
+	[ -e "${SYS:-}/lib/firmware/brcm/brcmfmac4366c-pcie.asus,rt-ac86u-pci1.bin" ] || return 0
+	grep -q '^options brcmfmac.*regtable=' "$conf" 2>/dev/null && return 0
+	# The last line may lack its end
+	[ ! -s "$conf" ] || [ -z "$(tail -c 1 "$conf")" ] || echo >> "$conf"
+	echo 'options brcmfmac regtable=-,E0/946' >> "$conf"
+}
+
+boot_hook_add preinit_main wifi160_regtable

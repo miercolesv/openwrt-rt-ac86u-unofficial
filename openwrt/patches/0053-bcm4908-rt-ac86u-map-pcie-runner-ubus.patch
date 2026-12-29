@@ -1,0 +1,43 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] bcm4908: rt-ac86u: map Runner UBUS inbound window on PCIe0 and PCIe1
+
+Add a second 64 MiB inbound dma-ranges window (0x80000000..0x83ffffff) to
+pcie0 and pcie1 so the BCM4366c0 dongles can write directly to Runner
+soft-doorbell wakeup registers (0x82299004 / 0x8229a004) through BAR2.
+
+---
+diff --git a/target/linux/bcm4908/patches-6.18/323-arm64-dts-broadcom-bcmbca-rt-ac86u-map-pcie-runner-ubus.patch b/target/linux/bcm4908/patches-6.18/323-arm64-dts-broadcom-bcmbca-rt-ac86u-map-pcie-runner-ubus.patch
+new file mode 100644
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/323-arm64-dts-broadcom-bcmbca-rt-ac86u-map-pcie-runner-ubus.patch
+@@ -0,0 +1,30 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] arm64: dts: broadcom: bcmbca: rt-ac86u: map Runner UBUS on PCIe0/1
++
++Expose the 64 MiB UBUS register window (0x80000000..0x83ffffff) as a
++second PCIe inbound BAR on both radios, matching stock firmware BAR2
++configuration (RC_BAR2=0x8000000b, UBUS_BAR2_REMAP=0x80000001). This
++allows BCM4366c0 msgbuf soft doorbells to wake Runner DHD threads
++directly over PCIe without host CPU interrupts.
++
++---
++--- a/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
+++++ b/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
++@@ -250,13 +250,15 @@
++ };
++ 
++ &pcie0 {
++-	dma-ranges = <0x02000000 0x00 0x00000000 0x00000000 0x00 0x20000000>;
+++	dma-ranges = <0x02000000 0x00 0x00000000 0x00000000 0x00 0x20000000>,
+++		     <0x02000000 0x00 0x80000000 0x80000000 0x00 0x04000000>;
++ 	brcm,enable-ssc;
++ 	status = "okay";
++ };
++ 
++ &pcie1 {
++-	dma-ranges = <0x02000000 0x00 0x00000000 0x00000000 0x00 0x20000000>;
+++	dma-ranges = <0x02000000 0x00 0x00000000 0x00000000 0x00 0x20000000>,
+++		     <0x02000000 0x00 0x80000000 0x80000000 0x00 0x04000000>;
++ 	brcm,enable-ssc;
++ 	status = "okay";
++ };

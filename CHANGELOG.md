@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.9.3-beta.3
+
+- `dualboot setup IMAGE` puts a second installation into the half of the flash that is not in use. [Guide](docs/dual-boot.md)
+- `dualboot` and its page in LuCI work with any two installations of this port from this version on, and say what is missing if there is one.
+- The source code here is that of the release again, except for [a few scripts](docs/build.md#your-image-and-the-released-one).
+
+## v0.9.3-beta.2
+
+- WPA3 on 5 GHz at 160 MHz, mixed with WPA2.
+
+## v0.9.3-beta.1
+
+- 160 MHz on 5 GHz, with radio firmware of its own for that band.
+- Hardware NAT for cable and both radios.
+- `dualboot`, a command and a page in LuCI to switch between two installations.
+- The CPU starts at 1950 MHz instead of 1800.
+
 ## v0.9.0-beta.1
 
 First public version. OpenWrt main at commit `a2147fdafc`, kernel 6.18.68.

@@ -4,7 +4,19 @@
 . /lib/upgrade/one-disk.sh
 
 one_disk_start() {
-	local disk
+	local disk OD_BOOT OD_SUM request
+	OD_BOOT="$(one_disk_ubi ubi)"
+	[ -n "$OD_BOOT" ] || return 0
+	request="$(cat /sys/class/ubi/${OD_BOOT}_2/name 2>/dev/null)"
+	case "$request" in
+		ac86u-undo-*)
+			. /lib/upgrade/one-disk-undo.sh
+			OD_SUM="${request#ac86u-undo-}"
+			# Never attach the old concatenation after a partial erase.
+			od_resume || echo "one-disk: undo incomplete, check the backup and flash layout" > /dev/kmsg
+			return 0
+			;;
+	esac
 	one_disk_active || return 0
 	# Rescue mode or an update that was cut off: the system has a small disk of its own
 	one_disk_has "$(one_disk_ubi ubi)" rootfs_data && return 0
