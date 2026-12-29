@@ -25,6 +25,10 @@ It is not made or supported by OpenWrt or ASUS.
 
 *The test router with an earlier build, with the full storage unlocked.*
 
+![Dual Boot page in LuCI: slot A is running and the default, slot B is on standby, below them the button Try slot B](docs/images/dual-boot.png)
+
+*Dual boot on the test router with v0.9.3-beta.4: two installations, one button to try the other one.*
+
 ## Speed
 
 Downloads on the test router, computer on 5 GHz close to it, server at the WAN port, `iperf3`, 10 seconds each, median of the runs:
