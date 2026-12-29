@@ -41,7 +41,7 @@ The `-k` writes the list of packages described above. The prompt may not come ba
 
 ## With update.sh
 
-This script does the same and also checks the image, waits for the router, and runs `health` at the end:
+This script does the same and also checks the image, waits for the router, and runs `health` at the end if the image has it:
 
 ```bash
 cd ~/Downloads && bash update.sh IMAGE.bin
@@ -50,7 +50,12 @@ cd ~/Downloads && bash update.sh IMAGE.bin
 It needs an SSH key on the router. If there is none, it shows the two commands that put one there. So far it has been tested with a
 simulated router only.
 
+With [two installations](dual-boot.md#updates), the update goes to the one that is running.
+
 ## Afterwards
+
+The released images up to v0.9.3-beta.3 do not have the `health` command. Look at the version under Status > Overview in LuCI instead. An image
+you [built yourself](build.md) has it:
 
 ```bash
 ssh root@192.168.1.1 health

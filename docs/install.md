@@ -20,7 +20,7 @@ About 20 minutes (estimate). You will be offline from step 3 to step 6. Read the
 - A computer with a network port and a cable. The commands are for the Terminal on macOS or Linux. There is a
   [hint for Windows](#windows), not tested.
 - These four files from the [Releases page](../../../releases), all in your Downloads folder:
-  `openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin`, `SHA256SUMS`, `backup.sh` and `update.sh`.
+  `openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin`, `SHA256SUMS`, `backup.sh` and `update.sh`.
 - The login of your internet provider, if it needs one. The settings of the ASUS firmware are not taken over.
 - For the way back: the ASUS firmware for the RT-AC86U, from the ASUS support page. If it is a zip file, unpack it and keep the file that ends
   in `.w`.
@@ -92,16 +92,16 @@ Every answer must say `ttl=100`. Another number means that this is not the rescu
 On macOS:
 
 ```bash
-cd ~/Downloads && printf 'binary\nput openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin\nquit\n' | tftp 192.168.1.1
+cd ~/Downloads && printf 'binary\nput openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin\nquit\n' | tftp 192.168.1.1
 ```
 
 On Linux:
 
 ```bash
-cd ~/Downloads && tftp -v -m binary 192.168.1.1 -c put openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin
+cd ~/Downloads && tftp -v -m binary 192.168.1.1 -c put openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin
 ```
 
-It takes about 40 seconds and ends with a line like `Sent 16646164 bytes`. The number is the size of the file.
+It takes about 40 seconds and ends with a line like `Sent 17301524 bytes`. The number is the size of the file.
 
 If it says `Transfer timed out` instead, nothing was installed. Check the cable and the `ping`, turn off the firewall of the computer for
 the moment, and try again. The router answers from another port, and many firewalls block that.
@@ -126,7 +126,7 @@ After about a minute, http://192.168.1.1 opens the login page.
 
    ![Router Password page with two fields and Save](images/password.png)
 
-3. Plug the WAN cable in again. Keep the computer on the cable, with its Wi-Fi off, until the full storage is unlocked.
+3. Plug the WAN cable in again. Keep the computer on the cable, with its Wi-Fi off, until you are done with the next page.
 
 If your provider hands out the address by itself (DHCP), the internet works now. If it needs a login, enter it under Network > Interfaces,
 at `wan`.
@@ -151,8 +151,13 @@ ssh-keygen -R 192.168.1.1
 
 ## Next
 
-**[Unlock the full storage](full-storage.md).** Do it before you install packages, because they would be lost. After that,
-[set up Wi-Fi](wifi.md). It is off until then.
+Decide what to do with the rest of the flash, where the old firmware still is. You can do one of these, or leave it as it is:
+
+- **[Unlock the full storage](full-storage.md)**: 163 MB instead of 63 for settings and packages. Do it before you install packages, because they
+  would be lost.
+- **[Set up a second installation](dual-boot.md)**, to switch between the two.
+
+After that, [set up Wi-Fi](wifi.md). It is off until then.
 
 Something did not work? See [When something goes wrong](recovery.md).
 
@@ -163,7 +168,7 @@ Something did not work? See [When something goes wrong](recovery.md).
 - Turn on "TFTP Client" in "Turn Windows features on or off". Then send the image in the Command Prompt:
 
 ```bat
-cd %USERPROFILE%\Downloads && tftp -i 192.168.1.1 put openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin
+cd %USERPROFILE%\Downloads && tftp -i 192.168.1.1 put openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin
 ```
 
 - ASUS' own program, Firmware Restoration, talks to the same rescue mode. Whether it accepts this image is not known.

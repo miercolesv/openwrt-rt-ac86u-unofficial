@@ -36,7 +36,7 @@ And this after the step below:
 > - the `/jffs` folder of the ASUS or Merlin firmware, with your scripts
 > - packages you have already added to OpenWrt
 
-If you have [two installations](dual-boot.md), do not do this. It takes part of the other one.
+If you have [two installations](dual-boot.md), do not do this. It takes part of the other one. It is one or the other.
 
 Not touched: the bootloader, the radio calibration, the ASUS settings, and a spare copy of the rescue mode.
 
@@ -49,7 +49,7 @@ Each command asks for the password you set in LuCI. Nothing is shown while you t
 **1.** Copy the image to the router, the same file as for the install:
 
 ```bash
-cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin root@192.168.1.1:/tmp/fw.bin
+cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin root@192.168.1.1:/tmp/fw.bin
 ```
 
 **2.** Switch:
@@ -75,7 +75,7 @@ If it prints an error and no `Commencing upgrade`, nothing was erased. The messa
 If you have an SSH key on the router, one command does all of this and checks the result:
 
 ```bash
-cd ~/Downloads && bash update.sh openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin --full-storage
+cd ~/Downloads && bash update.sh openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin --full-storage
 ```
 
 It has been tested with a simulated router only.

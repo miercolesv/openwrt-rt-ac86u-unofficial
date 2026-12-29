@@ -7,8 +7,8 @@ Wi-Fi is off after the install. You turn it on once for each band, 2.4 GHz and 5
 In LuCI, open Network > Wireless. For each of the two networks called `OpenWrt`, click Edit:
 
 1. **The country first.** Device Configuration > General Setup > Country Code. Without it, the radar channels do not work.
-2. **The channel.** Device Configuration > General Setup > Operating frequency. See [below](#which-channel). If the channel you want is
-   not in the list, save the country with Save & Apply first and open Edit again.
+2. **The channel.** Device Configuration > General Setup > Operating frequency. See [below](#which-channel). On a new router, 5 GHz is set to
+   channel 36 and 160 MHz already. If the channel you want is not in the list, save the country with Save & Apply first and open Edit again.
 3. **The name.** Interface Configuration > General Setup > ESSID. Both bands can have the same name.
 4. **The password.** Interface Configuration > Wireless Security. Choose `WPA2-PSK/WPA3-SAE Mixed Mode` as Encryption and enter a key with at
    least 8 characters. Without this step the network is open to everybody.
@@ -17,53 +17,66 @@ In LuCI, open Network > Wireless. For each of the two networks called `OpenWrt`,
 Then click Enable at the first network. LuCI applies everything at once, so wait until its message is gone. Then click Enable at the second
 one.
 
-When both are on, Network > Wireless looks like this. Here a device is connected with WPA3 on 5 GHz (addresses covered):
+5 GHz takes about a minute longer, because the router listens for radar first.
+
+When both are on, Network > Wireless looks like this. The picture is from an earlier build at 80 MHz, with a device connected by WPA3 (addresses
+covered):
 
 ![Wireless Overview in LuCI: 2.4 GHz on channel 1, 5 GHz on channel 100, one device connected with WPA3 at 866.7 Mbit/s](images/wireless.png)
 
-With the mixed mode, newer devices use WPA3 and older ones WPA2. If an old device does not find or join the network, try `WPA2-PSK`.
+With the mixed mode, newer devices use WPA3 and older ones WPA2. If a device does not find or join the network, try `WPA2-PSK`. WPA3 at
+160 MHz is new, and only two devices have used it so far.
 
 ## Which channel
 
 | Band | Channel | Width |
 |---|---|---|
 | 2.4 GHz | 1, 6 or 11, whichever is least busy | 20 MHz |
-| 5 GHz, strongest | 100 | 80 MHz |
-| 5 GHz, no waiting | 36 | 80 MHz |
+| 5 GHz, fastest | 36 | 160 MHz |
 
-**Channel 100 sends much stronger** than 36 to 48: 20.5 instead of 13.25 dBm per antenna. The radio itself reported these values on the test
-router. What that means for the range was not measured.
+**160 MHz is twice as wide as 80** and up to about 940 Mbit/s fast, but only for devices that can use it. Others connect at 80 MHz or less.
+It covers channels 36 to 64, or 100 to 128. Both include radar channels, so the router listens for a minute **at every start** before 5 GHz comes
+on. If it hears radar later, it leaves these channels, and they stay blocked for 30 minutes. The network may be narrower or off in that time. A
+restart ends that.
 
-The price is a minute of waiting. Channels 52 to 144 are shared with radar, so the router listens for a minute **at every start** before
-5 GHz comes on. If it hears radar later, it changes the channel, and the old one stays blocked for 30 minutes.
+If 5 GHz has to be there at once, take channel 36 with 80 MHz. That needs no waiting.
 
-This was tested on channels 52 and 100, with **simulated radar only**. Nobody has tested whether it hears a real one.
+This was tested with **simulated radar only**, at 160 MHz on channel 36. Nobody has tested whether the router hears a real one. Channels 100 to 128
+at 160 MHz were not tried with the firmware in this image.
 
 ## Which rules the radios follow
 
-The radios take their limits from a table in their own firmware. The region stored in the router at the factory chooses the table. **The
-country in LuCI does not change it.** Set it anyway: OpenWrt needs it for the radar channels.
+The radios take their limits from a table in their own firmware. **The country in LuCI does not choose it.** Set the country anyway: OpenWrt
+needs it for the radar channels.
 
-On the test router, and on the one of the base port, the region is `E0/962`, a European table. In it, channels 14, 120 to 128 and 149 to 165
-are off. A router sold elsewhere may have another region. This shows yours:
+- **2.4 GHz** follows the region stored in the router at the factory. On the test router, and on the one of the base port, that is `E0/962`, a
+  European table. A router sold elsewhere may have another one.
+- **5 GHz** always uses the European table `E0/946`, whatever is stored in the router. It is the one with 160 MHz.
+
+This shows both:
 
 ```bash
 ssh root@192.168.1.1 'dmesg | grep "regulatory table"'
 ```
 
-If you live outside Europe, or your router names another table, check which channels and what power are allowed where you are.
+If you live outside Europe, check which channels and what power are allowed where you are. Do not use 5 GHz with this image where those rules do
+not fit.
 
-You can lower the power under Device Configuration > General Setup > Maximum transmit power. On channel 100 we estimate about 28 dBm for all
-antennas together. The European limit there is 30 dBm, or 27 for devices that do not adjust their power by themselves.
+A new router is set to 12 dBm on 5 GHz, a careful value: the limits in that table were not measured. The setting is Device Configuration > General
+Setup > Maximum transmit power. Four antennas together send about 6 dB more than one, and the European limit on channels 36 to 64 is 23 dBm.
 
 ## What speed to expect
 
 Measured near the test router:
 
-- **5 GHz**, 80 MHz wide, device with two antennas: 590 to 630 Mbit/s from the internet. The radio link was the limit, not the router.
+- **5 GHz, 160 MHz wide**, a computer with two antennas: 900 to 940 Mbit/s down. The network ports, at 1 Gbit/s, allow no more. Uploads were not
+  measured the same way.
+- **5 GHz, 80 MHz wide**: about 630 to 650 Mbit/s down.
 - **2.4 GHz**, 20 MHz wide: about 100 Mbit/s.
 
 Through walls it is less. The ASUS firmware was not measured for comparison.
+
+At these speeds the packet engine of the router does most of the work, past the CPU ([hardware NAT](how-it-works.md#hardware-nat)).
 
 ## What does not work
 
@@ -72,9 +85,5 @@ Through walls it is less. The ASUS firmware was not measured for comparison.
 
 ## Check it
 
-```bash
-ssh root@192.168.1.1 health
-```
-
-It lists both bands with channel and number of devices. Right after a start, and while the router listens for radar, it says
-`Not ready yet`. Ask again after a minute.
+Network > Wireless lists both networks, with channel and connected devices. While the router listens for radar, 5 GHz is not on yet. Look again
+after a minute.

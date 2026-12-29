@@ -14,9 +14,9 @@ Router does not start? See docs/recovery.md first.
 
 **Version** (file name of the image, or the first line of `health`):
 
-**Storage:** normal / one disk
+**Storage:** normal / one disk / two installations
 
-**CPU clock:** 1800 MHz (default) / other:
+**CPU clock:** 1950 MHz (default of the releases) / 1800 / other:
 
 **What happened?**
 
@@ -24,7 +24,7 @@ Router does not start? See docs/recovery.md first.
 
 **How can it be repeated?**
 
-**Output of `ssh root@192.168.1.1 health`:**
+**Output of `ssh root@192.168.1.1 health`** (not in the releases up to v0.9.3-beta.3)**:**
 
 ```text
 

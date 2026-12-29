@@ -24,6 +24,9 @@ ssh root@192.168.1.1 health
 
 It changes nothing and shows no names, addresses or passwords.
 
+The released images up to v0.9.3-beta.3 do not have this command, only images you [built yourself](build.md). Without it, look at Status >
+Overview and at Status > System Log in LuCI.
+
 ### What health tells you
 
 | Message | What to do |
@@ -89,7 +92,7 @@ If it says `Set up, but NOT IN USE`, install the image again. That makes a new, 
 warns about a changed host identification, run `ssh-keygen -R 192.168.1.1` first.
 
 ```bash
-cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.0-beta.1.bin root@192.168.1.1:/tmp/fw.bin
+cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin root@192.168.1.1:/tmp/fw.bin
 ```
 
 ```bash
@@ -102,6 +105,8 @@ Then restore your backup in LuCI, if you have one. This was tested in a virtual 
 
 The rescue mode does not need a working OpenWrt. Follow the install guide from [step 3](install.md#3-start-the-rescue-mode) to the end.
 Afterwards you have default settings and the normal 63 MB. You can then [unlock the full storage](full-storage.md) again.
+
+With [two installations](dual-boot.md), the upload replaces one of them. We do not know which one, so treat the settings of both as lost.
 
 **If the rescue mode does not answer:**
 
