@@ -5,7 +5,7 @@ umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 base=/usr/lib/ac86u-boot
 case "${1-}" in
- list) echo '{"status":{},"prepareA":{},"prepareB":{},"rebootA":{},"rebootB":{}}'; exit 0 ;;
+ list) echo '{"status":{},"prepareA":{},"prepareB":{},"keep":{},"rebootA":{},"rebootB":{}}'; exit 0 ;;
  call) : ;;
  *) exit 1 ;;
 esac
@@ -15,13 +15,15 @@ case "${2-}" in
     elif [ -f /tmp/ac86u-boot.failed ]; then echo '{"state":"failed"}'
     elif [ -f /tmp/ac86u-boot.reboot ]; then echo '{"state":"rebooting"}'
     else "$base/worker" status 2>/dev/null || echo '{"state":"blocked"}'; fi ;;
- prepareA|prepareB|rebootA|rebootB)
+ prepareA|prepareB|keep|rebootA|rebootB)
     if [ -e /tmp/ac86u-boot.failed ] || [ -e /tmp/ac86u-boot.reboot ] || ! mkdir /tmp/ac86u_sel 2>/dev/null; then
         echo '{"accepted":false}'
         exit 0
     fi
+    # A choice made here is always a try: without a working browser there is nobody to go back
+    case "$2" in prepare*) op=try${2#prepare} ;; *) op=$2 ;; esac
     # Finish independently of the HTTP session and rpcd request timeout.
-    ( trap '' HUP; exec "$base/worker" "$2" ) </dev/null >/tmp/ac86u_sel/log 2>&1 &
+    ( trap '' HUP; exec "$base/worker" "$op" ) </dev/null >/tmp/ac86u_sel/log 2>&1 &
     echo '{"accepted":true}' ;;
  *) exit 1 ;;
 esac

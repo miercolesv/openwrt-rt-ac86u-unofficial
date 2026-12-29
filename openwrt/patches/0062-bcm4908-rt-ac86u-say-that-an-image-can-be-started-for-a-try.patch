@@ -1,0 +1,32 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] bcm4908: rt-ac86u: say that an image can be started for a try
+
+"dualboot next" starts the other installation once. It becomes the default when its own trial service says
+that it runs well. An installation from before this has no such service and would always be left again. The
+switch looks for this word in the device tree to say so.
+
+---
+diff --git a/target/linux/bcm4908/patches-6.18/325-arm64-dts-broadcom-bcmbca-rt-ac86u-dual-boot-keeps.patch b/target/linux/bcm4908/patches-6.18/325-arm64-dts-broadcom-bcmbca-rt-ac86u-dual-boot-keeps.patch
+new file mode 100644
+index 0000000..6ddbd66
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/325-arm64-dts-broadcom-bcmbca-rt-ac86u-dual-boot-keeps.patch
+@@ -0,0 +1,18 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] arm64: dts: broadcom: bcmbca: rt-ac86u: dual boot, automatic return
++
++Tell "dualboot next" that this image makes itself the default once it
++runs well, so it can be started for a try.
++
++---
++--- a/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
+++++ b/arch/arm64/boot/dts/broadcom/bcmbca/bcm4906-asus-rt-ac86u.dts
++@@ -9,7 +9,7 @@
++ / {
++ 	compatible = "asus,rt-ac86u", "brcm,bcm4906", "brcm,bcm4908", "brcm,bcmbca";
++ 	model = "Asus RT-AC86U";
++-	dual-boot = "rt-ac86u-dual-boot";
+++	dual-boot = "rt-ac86u-dual-boot", "rt-ac86u-dual-boot-keeps";
++ 
++ 	aliases {
++ 		led-boot = &led_power;

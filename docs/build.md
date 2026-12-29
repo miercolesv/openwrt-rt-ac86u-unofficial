@@ -109,7 +109,7 @@ scripts/build.sh -f ~/Downloads/FW_RT-AC86U_300438652334.zip
 
 ## Your image and the released one
 
-The code here has the same kernel, Wi-Fi driver, hardware NAT, dual boot and packages as v0.9.3-beta.3. Some scripts that go into the image
+The code here has the same kernel, Wi-Fi driver, hardware NAT, dual boot and packages as v0.9.3-beta.4. Some scripts that go into the image
 are newer than in the release:
 
 - `health` and the version of this port in LuCI are only here.
@@ -131,7 +131,7 @@ No image built from here has run on a router yet.
 | `openwrt/radio-wpa3` | The WPA3 addition to the 5 GHz firmware. Not used in a build, because the finished file is downloaded |
 
 Files in `files`, `rootfs` and `config` can be edited directly. Give your image a version of its own in the file [VERSION](../VERSION), for example
-`v0.9.3-beta.3-mine`, so that `health` and LuCI do not show it as the release. Then run the build again.
+`v0.9.3-beta.4-mine`, so that `health` and LuCI do not show it as the release. Then run the build again.
 
 > [!WARNING]
 > Never replace or change `cferam.000`. The rescue mode is in that file, and without it a router that does not start cannot be repaired

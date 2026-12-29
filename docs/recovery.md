@@ -24,7 +24,7 @@ ssh root@192.168.1.1 health
 
 It changes nothing and shows no names, addresses or passwords.
 
-The released images up to v0.9.3-beta.3 do not have this command, only images you [built yourself](build.md). Without it, look at Status >
+The released images up to v0.9.3-beta.4 do not have this command, only images you [built yourself](build.md). Without it, look at Status >
 Overview and at Status > System Log in LuCI.
 
 ### What health tells you
@@ -92,7 +92,7 @@ If it says `Set up, but NOT IN USE`, install the image again. That makes a new, 
 warns about a changed host identification, run `ssh-keygen -R 192.168.1.1` first.
 
 ```bash
-cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin root@192.168.1.1:/tmp/fw.bin
+cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.3-beta.4.bin root@192.168.1.1:/tmp/fw.bin
 ```
 
 ```bash

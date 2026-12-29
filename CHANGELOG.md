@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.9.3-beta.4
+
+- **Dual boot comes back by itself.** The other installation starts for a try. It stays if it runs well for a minute, otherwise the one from before starts again.
+  New: `dualboot keep` and `dualboot next B --keep`. [Guide](docs/dual-boot.md#switch)
+- LuCI over HTTPS, https://192.168.1.1, with a certificate that the router makes itself. `http://` still works.
+- The watchdog also covers the start of the kernel.
+
 ## v0.9.3-beta.3
 
 - `dualboot setup IMAGE` puts a second installation into the half of the flash that is not in use. [Guide](docs/dual-boot.md)

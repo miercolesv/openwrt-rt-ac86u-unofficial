@@ -10,7 +10,10 @@ usage() {
     cat >&2 <<'E'
 Usage: dualboot status              which installation runs, and which one starts next
        dualboot list | verify       both slots | check both installations
-       dualboot next A | next B     start this one from now on (short: dualboot A | B)
+       dualboot next A | next B     try this one at the next start (short: dualboot A | B). It stays if it runs
+                                    well for a minute. If not, the next start is the present one again
+       dualboot next A --keep       start this one from now on, without a try
+       dualboot keep                during a try: keep the running one now, do not wait
        dualboot setup IMAGE         put a second installation into the slot that is not running:
                                     only checks. With --confirm behind it, erases that slot and writes it
 E
@@ -19,8 +22,10 @@ E
 [ "$#" -gt 0 ] || usage
 case "$1" in
  A|B) [ "$#" = 1 ] || usage; set -- next "$1" ;;
- status|list|verify) [ "$#" = 1 ] || usage ;;
- next) [ "$#" = 2 ] || usage; case "$2" in A|B) ;; *) usage ;; esac ;;
+ status|list|verify|keep) [ "$#" = 1 ] || usage ;;
+ next)
+    case "$#" in 2) ;; 3) [ "$3" = --keep ] || usage ;; *) usage ;; esac
+    case "$2" in A|B) ;; *) usage ;; esac ;;
  setup)
     case "$#" in 2) ;; 3) [ "$3" = --confirm ] || usage ;; *) usage ;; esac
     case "$2" in -*) usage ;; esac ;;
@@ -40,27 +45,45 @@ case "$1" in
     mkdir "$lock" 2>/dev/null || die 'lock unavailable'
     # The worker removes the lock, also when this terminal is closed meanwhile.
     exec "$worker" setup "$2" ${3+"$3"} ;;
- next)
+ next|keep)
     mkdir "$lock" 2>/dev/null || die 'lock unavailable'
     # Keep read-only checks separate from the worker transaction.
-    op=prepare
     if ! summary=$("$worker" summary); then
         rmdir "$lock"; die 'unsupported layout or selector'
     fi
+    running=${summary#Running }; running=${running%"${running#?}"}
+    if [ "$1" = keep ]; then
+        case "$summary" in
+            *Trial:*) set -- next "$running" ;;
+            *) rmdir "$lock"; echo "This is not a try. Nothing to do."; exit 0 ;;
+        esac
+    fi
+    op=try
+    if [ "${3-}" = --keep ]; then op=prepare; fi
     case "$summary" in
         *'dualboot setup'*) rmdir "$lock"; echo "$summary"; exit 1 ;;
+        *Trial:*) if [ "$2" = "$running" ]; then op=keep; else op=prepare; fi ;;
+        *"Next $2 "*"tried once"*)
+            if [ "$op" = try ]; then rmdir "$lock"; echo "Slot $2 is already selected."; exit 0; fi ;;
         *"Next $2 "*) rmdir "$lock"; echo "Slot $2 is already selected."; exit 0 ;;
         "Running $2 "*)
             if ! "$worker" status >/dev/null; then rmdir "$lock"; die 'unknown pending preference'; fi
             op=cancel ;;
     esac
-    if ! "$worker" verify; then rmdir "$lock"; die 'verification failed, unchanged'; fi
+    case "$summary" in
+     *'was cut off'*) ;;            # checked by the worker, which puts the missing piece back
+     *) if [ "$op" != keep ] && ! "$worker" verify; then rmdir "$lock"; die 'verification failed, unchanged'; fi ;;
+    esac
     # The worker owns cleanup from here. Avoid retaining an SSH output pipe.
     trap '' HUP
-    "$worker" "$op$2" </dev/null >"$lock/log" 2>&1 || die 'selection failed, check status and logs before any reboot'
+    "$worker" "$op$( [ "$op" = keep ] || echo "$2")" </dev/null >"$lock/log" 2>&1 || die 'selection failed, check status and logs before any reboot'
     [ ! -e /tmp/ac86u-boot.failed ] && [ ! -e "$lock" ] || die 'cleanup failed, do not reboot'
     "$worker" status >/dev/null || die 'readback failed, do not reboot'
     "$worker" summary
-    if [ "$op" = cancel ]; then echo "Kept slot $2. No reboot needed."; exit 0; fi
-    echo "Slot $2 selected persistently. Run reboot separately when ready." ;;
+    case "$op" in
+     keep) echo "Slot $2 stays from now on." ;;
+     cancel) echo "Kept slot $2. No reboot needed." ;;
+     try) echo "Slot $2 selected for a try. Run reboot separately when ready." ;;
+     *) echo "Slot $2 selected persistently. Run reboot separately when ready." ;;
+    esac ;;
 esac

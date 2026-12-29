@@ -1,0 +1,59 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] bcm4908: watchdog: watch the start of the system too
+
+The watchdog of this chip only ran once procd opened it. A freeze before that needed somebody who cuts the
+power, and kept a started second installation from being left again. It now starts with its driver, at
+subsys_initcall. The kernel keeps it going until procd takes over, for 120 s at most.
+
+---
+diff --git a/target/linux/bcm4908/config-6.18 b/target/linux/bcm4908/config-6.18
+index 56436a1..6a77b74 100644
+--- a/target/linux/bcm4908/config-6.18
++++ b/target/linux/bcm4908/config-6.18
+@@ -305,6 +305,7 @@ CONFIG_USER_STACKTRACE_SUPPORT=y
+ CONFIG_VDSO_GETRANDOM=y
+ CONFIG_VMAP_STACK=y
+ CONFIG_WATCHDOG_CORE=y
++CONFIG_WATCHDOG_OPEN_TIMEOUT=120
+ CONFIG_XPS=y
+ CONFIG_XXHASH=y
+ CONFIG_ZLIB_DEFLATE=y
+diff --git a/target/linux/bcm4908/patches-6.18/819-watchdog-bcm7038_wdt-watch-the-start-too.patch b/target/linux/bcm4908/patches-6.18/819-watchdog-bcm7038_wdt-watch-the-start-too.patch
+new file mode 100644
+index 0000000..a6db308
+--- /dev/null
++++ b/target/linux/bcm4908/patches-6.18/819-watchdog-bcm7038_wdt-watch-the-start-too.patch
+@@ -0,0 +1,33 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] watchdog: bcm7038_wdt: watch the start of the system too
++
++A freeze before procd opens the watchdog, for example an access to a
++block without power, which stops the bus and both cores, needs somebody
++who cuts the power. On a router with two installations it also keeps the
++bootloader from going back to the one that works.
++
++Start the watchdog in the probe, which BCM7038_WDT_SUBSYS_INITCALL makes
++early. The core keeps it going while the kernel runs, and gives up if
++nobody opens it within CONFIG_WATCHDOG_OPEN_TIMEOUT.
++
++---
++--- a/drivers/watchdog/bcm7038_wdt.c
+++++ b/drivers/watchdog/bcm7038_wdt.c
++@@ -199,6 +199,17 @@
++ 
++ 	watchdog_stop_on_reboot(&wdt->wdd);
++ 	watchdog_stop_on_unregister(&wdt->wdd);
+++
+++	/*
+++	 * Watch the start as well. The watchdog core keeps this going until
+++	 * userspace opens the device or watchdog.open_timeout is over.
+++	 */
+++	if (IS_ENABLED(CONFIG_BCM7038_WDT_SUBSYS_INITCALL)) {
+++		bcm7038_wdt_stop(&wdt->wdd);
+++		bcm7038_wdt_start(&wdt->wdd);
+++		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
+++	}
+++
++ 	err = devm_watchdog_register_device(dev, &wdt->wdd);
++ 	if (err)
++ 		return err;

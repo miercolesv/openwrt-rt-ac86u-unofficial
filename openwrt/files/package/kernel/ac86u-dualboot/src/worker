@@ -4,6 +4,11 @@
 # The bootloader knows the two halves of the flash only by the number in the name of the file cferam.NNN
 # in each of them, and by one saved choice: 0 starts the newer number, 1 the older one. So which choice
 # means A and which B follows from the numbers that are there. "setup" fills the half that is not running.
+#
+# The third choice, 2, starts the newer number once. Before it starts that system, the bootloader itself writes 1,
+# so the next start, whatever caused it, is the older one again. "try" uses this: it gives the other installation
+# the newer number if it has not got it, and saves 2. The other installation then makes itself the default ("keep",
+# from /usr/lib/ac86u-boot/trial) once it runs well. A system that does not get that far is left at the next start.
 set -eu
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
@@ -21,13 +26,22 @@ if [ -f /rom/usr/lib/ac86u-boot/native ]; then
 fi
 phase=geometry
 loaded=0
+erased=0
 ok=0
+note=/etc/ac86u-boot.try
+piece=/etc/ac86u-boot.block
 finish() {
     trap - EXIT HUP INT TERM
     set +e
     if grep -q " $fs " /proc/mounts; then umount "$fs" || ok=0; fi
     if [ "$loaded" = 1 ]; then rmmod ac86u_sel || ok=0; fi
     if grep -q ac86usel /proc/mtd || [ -d /sys/module/ac86u_sel ]; then ok=0; fi
+    if [ "$erased" = 1 ]; then
+        # The other installation has no number at the moment. Its new one only fits if the choice is saved
+        if read_state && [ "$choice" != 0 ]; then put_block "$piece" && rm -f "$piece" "$piece.at"
+        elif [ -s "$lock/block" ]; then put_block "$lock/block" && rm -f "$piece" "$piece.at"
+        fi
+    fi
     if [ "$ok" != 1 ]; then
         echo "$phase" > /tmp/ac86u-boot.failed
         logger -t ac86u-boot "Stopped during $phase. Check mounts, module and selector before reboot."
@@ -35,7 +49,7 @@ finish() {
     else
         rm -f "${lock:?}/log"
     fi
-    rm -f "${lock:?}/snapshot"
+    rm -f "${lock:?}/snapshot" "$lock/block" "$lock/new" "$lock/blank" "$lock/area"
     rmdir "$fs" 2>/dev/null
     rmdir "$lock" 2>/dev/null
     if [ "$ok" = 1 ] && [ "$phase" = reboot ]; then
@@ -45,11 +59,11 @@ finish() {
     test "$ok" = 1
 }
 case "$action" in
- status|list|summary|verify) ;;
+ status|list|summary|verify|started) ;;
  setup)
     test -d "$lock"
     trap 'rmdir "$lock" 2>/dev/null || :' EXIT ;;
- prepareA|prepareB|cancelA|cancelB|rebootA|rebootB)
+ tryA|tryB|prepareA|prepareB|cancelA|cancelB|keep|rebootA|rebootB)
     test -d "$lock"
     trap finish EXIT
     trap 'exit 1' INT TERM
@@ -83,17 +97,40 @@ read_state() {
     pair=$("$base/state" < "/dev/mtd${data}ro") || return 1
     choice=${pair% *}
     version=${pair#* }
-    case "$choice" in 0|1) ;; *) return 1 ;; esac
+    case "$choice" in 0|1|2) ;; *) return 1 ;; esac
     case "$version" in ''|*[!0-9]*) return 1 ;; esac
     # With one installation the choice does not matter
-    if [ "$own" = any ] || [ "$own" = "$choice" ]; then pref=$current; else pref=$other; fi
+    if [ "$own" = any ] || [ "$own" = "$((choice % 2))" ]; then pref=$current; else pref=$other; fi
 }
-visible() {
-    (cd "$fs"; set -- boot_state_*
-     test "$#" = 1
-     test "$1" = "boot_state_$expected"
-     test -f "$1"
-     test ! -L "$1")
+visible() { # sets the name of the file. "boot_try" is left if the power failed between two renames
+    held=boot_state_$expected
+    if [ -f "$fs/boot_try" ] && [ ! -L "$fs/boot_try" ] && [ ! -e "$fs/$held" ]; then held=boot_try; fi
+    (cd "$fs"; set -- boot_state_* boot_try
+     n=0
+     for f in "$@"; do if [ -e "$f" ]; then n=$((n + 1)); fi; done
+     test "$n" = 1
+     test -f "$held"
+     test ! -L "$held")
+}
+put_block() { # one block of the other boot area
+    at=$(cat "$piece.at") || return 1
+    for t in 1 2; do
+        mtd -q -p "$((at * 131072))" write "$1" backup || :
+        now=$(dd if="/dev/mtd${backup}ro" bs=131072 skip="$at" count=1 2>/dev/null | sha256sum)
+        if [ "${now%% *}" = "$(digest "$1")" ]; then return 0; fi
+    done
+    return 1
+}
+merged() { # the other boot area with the saved block in it
+    { [ "$1" = 0 ] || dd if="/dev/mtd${backup}ro" bs=131072 count="$1" 2>/dev/null
+      cat "$piece"
+      dd if="/dev/mtd${backup}ro" bs=131072 skip="$(($1 + 1))" count="$((79 - $1))" 2>/dev/null; } | "$base/state" boot
+}
+keeps() { # can the other installation make itself the default? Its device tree says so (patch 0062)
+    dd if="/dev/mtd${backup}ro" bs=131072 count=80 2>/dev/null | tr '\0' '\n' | grep 'rt-ac86u-dual-boot-keeps$' >/dev/null
+}
+trial() { # does this installation run without being the one for the next start, and nobody chose that since the start?
+    [ ! -e /tmp/ac86u-boot.ready ] && { [ "$pref" != "$current" ] || [ "$choice" = 2 ]; }
 }
 
 test "$(cat /tmp/sysinfo/board_name)" = asus,rt-ac86u || stop 'This is not an RT-AC86U.'
@@ -140,6 +177,7 @@ if grep -q ac86usel /proc/mtd; then exit 1; fi
 
 phase=selector
 holds=openwrt
+resume=
 if [ "$builtin" = 1 ]; then
     found=$("$base/state" boot < "/dev/mtd${boot}ro")
     running=${found% *}
@@ -147,9 +185,18 @@ if [ "$builtin" = 1 ]; then
     found=$("$base/state" boot < "/dev/mtd${backup}ro")
     standby=${found% *}
     holds=${found#* }
-    if [ "$holds" = openwrt ] && ! "$base/state" root "/dev/mtd${storage}ro"; then holds=damaged; fi
-elif [ "$current" = A ]; then running=016; standby=017
-else running=017; standby=016; fi
+    # Power failed while the other one got its number: the block is in our settings, "next" goes on from there
+    if [ "$standby" = none ] && [ -s "$piece" ] && [ -s "$piece.at" ]; then
+        found=$(merged "$(cat "$piece.at")") || found=
+        case "$found" in *' openwrt') resume=${found% *}; holds=openwrt ;; esac
+    fi
+    if [ "$holds" = openwrt ] && ! "$base/state" root "/dev/mtd${storage}ro"; then holds=damaged; resume=; fi
+    if [ "$holds" = openwrt ] && [ -n "$resume" ]; then holds=interrupted; fi
+else
+    if [ "$current" = A ]; then running=016; standby=017; else running=017; standby=016; fi
+    # Its installer knows the boot areas by their checksums, so no number can change
+    case "$action" in try*) action=prepare${action#try} ;; esac
+fi
 if [ "$standby" = none ]; then own=any
 elif [ "$running" = "$standby" ]; then stop 'Both halves of the flash have the same number.'
 elif newer "$running" "$standby"; then own=0
@@ -160,7 +207,21 @@ if [ "$action" = setup ]; then
     . "$base/setup"
     exit 0
 fi
-if [ "$holds" != openwrt ]; then
+if [ "$action" = started ]; then
+    # For the trial service: is this a trial, and did the last one of the other installation fail?
+    if [ -s "$note" ]; then
+        # The bootloader changes the choice without a new version. Another version: the other one was kept
+        if [ "$(cat "$note")" = "$other $version" ] && [ "$choice" = 1 ] && [ "$pref" = "$current" ]; then echo "returned $other"
+        else echo forget; fi
+    elif [ "$pref" != "$current" ] || [ "$choice" = 2 ]; then
+        if [ "$holds" = openwrt ]; then echo "trial $other"; else echo "alone $other"; fi
+    else echo default; fi
+    exit 0
+fi
+case "$action" in
+ try*) if [ "$holds" = interrupted ]; then holds=openwrt; fi ;;
+esac
+if [ "$holds" != openwrt ] && [ "$action" != keep ]; then
     case "$action" in
      status)
         printf '{"state":"single","current":"%s","preferred":"%s","holds":"%s"}\n' "$current" "$pref" "$holds" ;;
@@ -168,6 +229,9 @@ if [ "$holds" != openwrt ]; then
         case "$holds" in
          empty) echo "Running $current. Slot $other is empty." ;;
          damaged) echo "Running $current. The installation in slot $other is not complete." ;;
+         interrupted)
+            echo "Running $current. The choice of slot $other was cut off. To go on: dualboot next $other"
+            exit 0 ;;
          *) echo "Running $current. Slot $other holds something else, for example the ASUS firmware." ;;
         esac
         if [ "$pref" != "$current" ]; then echo "The next start uses slot $other."; fi
@@ -179,6 +243,12 @@ fi
 case "$action" in
  summary)
     printf 'Running %s   Next %s   Selector version %s\n' "$current" "$pref" "$version"
+    if trial; then echo "Trial: slot $current stays if it runs well for a minute, or with \"dualboot keep\". Otherwise the next start is slot $other."
+    elif [ "$choice" = 2 ]; then
+        if keeps; then echo "Slot $pref is tried once. If it does not run well, slot $current comes back at the next start."
+        else echo "Slot $pref is tried once. Its version cannot keep itself: it runs until the next restart, then slot $current comes back. To start it for good: dualboot next $pref --keep"; fi
+    fi
+    if [ -s /tmp/ac86u-boot.returned ]; then echo "Slot $(cat /tmp/ac86u-boot.returned) was tried and did not stay. This is the installation from before."; fi
     exit 0 ;;
  list)
     printf '%-6s %-10s %-10s %s\n' SLOT RUNNING NEXT OFFSET
@@ -192,26 +262,45 @@ case "$action" in
     exit 0 ;;
 esac
 if [ "$action" = status ]; then
-    if [ "$pref" != "$current" ]; then
-        test -f /tmp/ac86u-boot.ready
+    mode=
+    if trial; then mode=',"trial":true'
+    elif [ "$pref" != "$current" ]; then
         test "$(cat /tmp/ac86u-boot.ready)" = "$pref $version $(digest "/dev/mtd${data}ro")"
+        if [ "$choice" = 2 ]; then
+            mode=',"once":true'
+            if ! keeps; then mode="$mode,\"older\":true"; fi
+        fi
     fi
+    if [ -s /tmp/ac86u-boot.returned ]; then mode="$mode,\"returned\":\"$(cat /tmp/ac86u-boot.returned)\""; fi
     if [ "$current" = A ]; then a=$running; b=$standby; else a=$standby; b=$running; fi
-    printf '{"state":"ready","current":"%s","preferred":"%s","version":%s,"numbers":{"A":"%s","B":"%s"}}\n' \
-        "$current" "$pref" "$version" "$a" "$b"
+    printf '{"state":"ready","current":"%s","preferred":"%s","version":%s,"numbers":{"A":"%s","B":"%s"}%s}\n' \
+        "$current" "$pref" "$version" "$a" "$b" "$mode"
     exit 0
 fi
 case "$action" in
  verify) target=$other ;;
+ keep) target=$current ;;
+ try*) target=${action#try} ;;
  cancel*) target=${action#cancel} ;;
  prepare*) target=${action#prepare} ;;
  reboot*) target=${action#reboot} ;;
+esac
+case "$action" in
+ try*|prepare*)
+    if [ "$pref" = "$target" ] && trial; then
+        # Back from a try: the choice is right already, but the trial service must not keep this one any more
+        phase=leave
+        echo "$target $version $(digest "/dev/mtd${data}ro")" > /tmp/ac86u-boot.ready
+        ok=1
+        exit 0
+    fi ;;
 esac
 case "$action" in
  cancel*)
     test "$target" = "$current"
     test "$pref" = "$other"
     test "$(cat /tmp/ac86u-boot.ready)" = "$pref $version $(digest "/dev/mtd${data}ro")" ;;
+ keep) trial ;;
  *) test "$target" = "$other" ;;
 esac
 phase=validation
@@ -242,11 +331,45 @@ case "$action" in
     ok=1
     exit 0 ;;
 esac
-test "$pref" != "$target"
+case "$action" in
+ keep) ;;
+ prepare*) if [ "$pref" = "$target" ]; then test "$choice" = 2; fi ;;
+ *) test "$pref" != "$target" ;;
+esac
 rm -f /tmp/ac86u-boot.ready
 oldver=$version
 old=$choice
-new=$((1 - old))
+case "$action" in
+ try*)
+    new=2
+    if [ "$own" != 1 ]; then
+        # It must have the newer number. Its boot area gets it in one block, which is empty while the choice is
+        # saved. If the power fails there, the bootloader finds only the running installation
+        phase=number
+        test "$(attr "$backup" bad_blocks)" = "$(attr "$storage" bad_blocks)"
+        head -c 131072 /dev/zero | tr '\0' '\377' > "$lock/blank"
+        if [ -z "$resume" ]; then
+            dd if="/dev/mtd${backup}ro" of="$lock/area" bs=131072 count=80 2>/dev/null
+            tag=$("$base/state" other "$running" 1)
+            at=$("$base/state" tag "$tag" "$lock/area" "$lock/new")
+            dd if="$lock/area" of="$lock/block" bs=131072 skip="$at" count=1 2>/dev/null
+            rm -f "$lock/area"
+            rm -f "$piece" "$piece.at"
+            cp "$lock/new" "$piece"
+            echo "$at" > "$piece.at"
+            sync
+            test "$(digest "$piece")" = "$(digest "$lock/new")"
+            test "$(merged "$at")" = "$tag openwrt"
+        else
+            tag=$resume
+        fi
+        erased=1
+        put_block "$lock/blank"
+    fi ;;
+ # The number, not the choice, says which one is the newer one
+ prepare*) if [ "$own" = 0 ]; then new=1; else new=0; fi ;;
+ cancel*|keep) if [ "$own" = any ]; then new=1; else new=$own; fi ;;
+esac
 phase=snapshot
 dd if="/dev/mtd${data}ro" of="$lock/snapshot" bs=131072 count=64
 test "$(wc -c < "$lock/snapshot")" -eq 8388608
@@ -273,7 +396,10 @@ test "$(digest "/dev/mtd${data}ro")" = "$before"
 phase=rename
 mount -t jffs2 -o rw,noatime mtd:ac86usel "$fs"
 visible
-mv "$fs/boot_state_$old" "$fs/boot_state_$new"
+# Not from 1 to 2 directly: JFFS2 would remember, with a higher version, that boot_state_1 was deleted. The
+# bootloader then turns the entry of boot_state_2 into boot_state_1, and for Linux the file would be gone
+if [ "$held" != boot_try ]; then mv "$fs/$held" "$fs/boot_try"; fi
+mv "$fs/boot_try" "$fs/boot_state_$new"
 sync
 umount "$fs"
 phase=readback
@@ -286,8 +412,22 @@ loaded=0
 test ! -d /sys/module/ac86u_sel
 if grep -q ac86usel /proc/mtd; then exit 1; fi
 read_state
-test "$pref" = "$target"
+test "$choice" = "$new"
 test "$version" -gt "$oldver"
+if [ "$erased" = 1 ]; then
+    phase=number
+    put_block "$piece"
+    erased=0
+    test "$("$base/state" boot < "/dev/mtd${backup}ro")" = "$tag openwrt"
+    rm -f "$piece" "$piece.at"
+    standby=$tag
+    own=1
+    read_state
+fi
+test "$pref" = "$target"
+rm -f "$note" /tmp/ac86u-boot.returned
+if [ "$new" = 2 ]; then echo "$target $version" > "$note"; fi
+sync
 after=$(digest "/dev/mtd${data}ro")
 if [ "$target" != "$current" ]; then
     echo "$target $version $after" > /tmp/ac86u-boot.ready

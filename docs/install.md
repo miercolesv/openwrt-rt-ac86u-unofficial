@@ -20,7 +20,7 @@ About 20 minutes (estimate). You will be offline from step 3 to step 6. Read the
 - A computer with a network port and a cable. The commands are for the Terminal on macOS or Linux. There is a
   [hint for Windows](#windows), not tested.
 - These four files from the [Releases page](../../../releases), all in your Downloads folder:
-  `openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin`, `SHA256SUMS`, `backup.sh` and `update.sh`.
+  `openwrt-unofficial-rt-ac86u-v0.9.3-beta.4.bin`, `SHA256SUMS`, `backup.sh` and `update.sh`.
 - The login of your internet provider, if it needs one. The settings of the ASUS firmware are not taken over.
 - For the way back: the ASUS firmware for the RT-AC86U, from the ASUS support page. If it is a zip file, unpack it and keep the file that ends
   in `.w`.
@@ -92,13 +92,13 @@ Every answer must say `ttl=100`. Another number means that this is not the rescu
 On macOS:
 
 ```bash
-cd ~/Downloads && printf 'binary\nput openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin\nquit\n' | tftp 192.168.1.1
+cd ~/Downloads && printf 'binary\nput openwrt-unofficial-rt-ac86u-v0.9.3-beta.4.bin\nquit\n' | tftp 192.168.1.1
 ```
 
 On Linux:
 
 ```bash
-cd ~/Downloads && tftp -v -m binary 192.168.1.1 -c put openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin
+cd ~/Downloads && tftp -v -m binary 192.168.1.1 -c put openwrt-unofficial-rt-ac86u-v0.9.3-beta.4.bin
 ```
 
 It takes about 40 seconds and ends with a line like `Sent 17301524 bytes`. The number is the size of the file.
@@ -114,7 +114,8 @@ The macOS way was used on the real router. The Linux command was tried with a te
 2. Turn it off and on, **without holding a button**.
 3. Set the network of the computer back to automatic (DHCP). If you turned off its firewall, turn it on again.
 
-After about a minute, http://192.168.1.1 opens the login page.
+After about a minute, http://192.168.1.1 opens the login page. https://192.168.1.1 works too. The browser warns there once, because the router
+made the certificate itself.
 
 ## 6. Log in
 
@@ -168,7 +169,7 @@ Something did not work? See [When something goes wrong](recovery.md).
 - Turn on "TFTP Client" in "Turn Windows features on or off". Then send the image in the Command Prompt:
 
 ```bat
-cd %USERPROFILE%\Downloads && tftp -i 192.168.1.1 put openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin
+cd %USERPROFILE%\Downloads && tftp -i 192.168.1.1 put openwrt-unofficial-rt-ac86u-v0.9.3-beta.4.bin
 ```
 
 - ASUS' own program, Firmware Restoration, talks to the same rescue mode. Whether it accepts this image is not known.

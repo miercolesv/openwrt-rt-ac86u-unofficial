@@ -1,30 +1,33 @@
 # What was tested
 
-State of 29 December 2026. First what was tested with v0.9.3-beta.1 to beta.3, then the older tests, and what was **not** tested.
+State of 29 December 2026. First what was tested with v0.9.3-beta.1 to beta.4, then the older tests, and what was **not** tested.
 
-## v0.9.3-beta.1 to beta.3 on a real router
+## v0.9.3-beta.1 to beta.4 on a real router
 
 One RT-AC86U, 28 and 29 December 2026. This port has not been tried on any other router. beta.2 adds WPA3 at 160 MHz to beta.1, beta.3 adds
-`dualboot setup` to beta.2. Nothing else in the image changed.
+`dualboot setup` to beta.2, beta.4 adds the automatic return in dual boot, HTTPS, and a longer reach of the watchdog. Nothing else in the image changed.
 
 | What | Result |
 |---|---|
-| Updates with `sysupgrade`, from beta.1 up to beta.3 | Settings kept, the router came back by itself |
+| Updates with `sysupgrade`, from beta.1 up to beta.4 | Settings kept, the router came back by itself |
 | 5 GHz at 160 MHz, channel 36, after a restart | On the air after the radar check |
 | Simulated radar at 160 MHz | Left the channel |
 | WPA3 at 160 MHz | Two devices logged in, link up to 1733 Mbit/s |
 | Hardware NAT, cable to 5 GHz | 99 % of a speed test went past the CPU, both cores at 5 % or less |
 | `dualboot setup --confirm` over an older installation, from A | Less than a minute, both installations complete afterwards, A still chosen |
 | Start of the new B, and back to A | Both worked at the first try |
+| beta.4: B started for a try | It stayed by itself. The build before the release, which waited 2 minutes instead of 1 |
+| beta.4: A started for a try, restarted before it stayed | B came back. The same build |
+| beta.4: LuCI at https://192.168.1.1 | Answers |
 
 Downloads with `iperf3`, computer on 5 GHz close to the router, server at the WAN port, 10 seconds each, median of the runs:
 
 | 5 GHz | 1 connection | 4 connections |
 |---|---|---|
 | 160 MHz, WPA2 (beta.1) | 933 Mbit/s | 929 Mbit/s |
-| 160 MHz, WPA3 (the firmware of beta.2 and beta.3) | 901 Mbit/s | 910 Mbit/s |
+| 160 MHz, WPA3 (the firmware of beta.2 to beta.4) | 901 Mbit/s | 910 Mbit/s |
 
-**An image built from this repository has not run on a router.** It has the same kernel, drivers and packages as beta.3, and
+**An image built from this repository has not run on a router.** It has the same kernel, drivers and packages as beta.4, and
 [some other scripts](build.md#your-image-and-the-released-one).
 
 ## Older tests: v0.9.0-beta.1
@@ -129,8 +132,11 @@ After that, `health`, `cpucheck`, `one-disk`, the service that lowers the clock,
 - Over an existing pair, from A and from B, and updates of each half afterwards
 - Power cut at each write, and Ctrl-C
 - Refusal of a wrong image, an older one, and with too little memory
+- A try in both directions that stays, is kept by hand, or is left again
+- A try with a crash, without network and login, and with a kernel that cannot be loaded: the one from before came back each time
+- Power cuts at seven moments while a try is selected
 
-There the choice of the bootloader is imitated from its code. The test needs a kernel of its own and is not in this repository yet.
+There the bootloader's own code chooses, run in an emulator. Its first stage is not part of that. The test needs a kernel of its own and is not in this repository yet.
 `tests/dualboot` does most of it with files as flash.
 
 `health` ran there too and reported only the two missing radios. What it says in other states, and the service that lowers the CPU clock,
@@ -141,11 +147,12 @@ were tested on a computer with stand-ins for the router's parts. All cases passe
 
 **Installing and updating**
 
-- A first install of v0.9.3-beta.1, beta.2 or beta.3 through the rescue mode. All three came as updates.
+- A first install of v0.9.3-beta.1 to beta.4 through the rescue mode. All of them came as updates.
 - An image built from this repository on a router.
 - The settings a new or reset router gets on 5 GHz (160 MHz, 12 dBm). Tested with stand-ins only.
 - Any other RT-AC86U or RT-AC2900, or another hardware revision.
 - `dualboot setup` next to the ASUS firmware, over an empty half, from B, or with a power cut on a real router.
+- A try in dual boot that crashes, freezes, or loses power, on a real router. That the watchdog catches a freeze early in the start.
 - `one-disk undo` more than once on a real router.
 - Installing from the web page of the ASUS or Merlin firmware. It was tried once with a very early build, and the router did not come up.
   Use the rescue mode.

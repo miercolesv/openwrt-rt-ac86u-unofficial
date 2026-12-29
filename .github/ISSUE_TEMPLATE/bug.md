@@ -24,7 +24,7 @@ Router does not start? See docs/recovery.md first.
 
 **How can it be repeated?**
 
-**Output of `ssh root@192.168.1.1 health`** (not in the releases up to v0.9.3-beta.3)**:**
+**Output of `ssh root@192.168.1.1 health`** (not in the releases up to v0.9.3-beta.4)**:**
 
 ```text
 

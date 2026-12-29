@@ -2,13 +2,16 @@
 /*
  * Read-only checks of the two installations on an RT-AC86U.
  *
- *   state < DATA            0 or 1 and its version: which installation the bootloader starts,
- *                           0 the newer one, 1 the older one
+ *   state < DATA            0, 1 or 2 and its version: which installation the bootloader starts,
+ *                           0 the newer one, 1 the older one, 2 the newer one once: the bootloader
+ *                           itself turns this into 1 before it starts the system
  *   state boot < BOOT       number of the installation, and what it is: "016 openwrt", "016 damaged" (OpenWrt,
  *                           but not complete), "007 other", or "none empty"
  *   state root UBI          is it a complete UBI with a complete system in it?
  *   state same IMAGE MTD    does the flash hold this UBI image? Bad blocks are left out
  *   state other N 0|1       number for the other installation, so that N stays the one that starts
+ *   state tag N BOOT FILE   gives the installation in this boot area the number N: writes the one block that
+ *                           changes to FILE and prints which one it is. BOOT itself is not changed
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -256,6 +259,45 @@ static int number(const char *running, const char *state)
 	return 0;
 }
 
+/* The bootloader finds the number in the name of a file. The name has a checksum of its own */
+static int retag(const char *tag, const char *from, const char *to)
+{
+	static unsigned char keep[BLOCK];
+	FILE *f = fopen(from, "rb");
+	int found = -1;
+
+	if (!f || strlen(tag) != 3 || !digits((const unsigned char *)tag))
+		return 1;
+	for (unsigned b = 0; b < BOOT_BLOCKS && fread(block, 1, BLOCK, f) == BLOCK && memcmp(block, "UBI#", 4); b++) {
+		uint32_t n;
+
+		for (unsigned i = 0; node(i, &n) == 1; i += (n + 3) & ~3u) {
+			unsigned char *p = block + i;
+			uint32_t c;
+
+			if (!is(p, 0xe001) || !name_ok(p, n) || p[28] != 10 || memcmp(p + 40, "cferam.", 7) ||
+			    !digits(p + 47))
+				continue;
+			if (found >= 0)
+				return 1;
+			found = b;
+			memcpy(p + 47, tag, 3);
+			c = crc(0, p + 40, 10);
+			for (int k = 0; k < 4; k++)
+				p[36 + k] = c >> (8 * k);
+		}
+		if (found == (int)b)
+			memcpy(keep, block, BLOCK);
+	}
+	if (ferror(f) || found < 0)
+		return 1;
+	f = fopen(to, "wb");
+	if (!f || fwrite(keep, 1, BLOCK, f) != BLOCK || fclose(f))
+		return 1;
+	printf("%d\n", found);
+	return 0;
+}
+
 static int state(void)
 {
 	uint32_t best = 0;
@@ -274,7 +316,7 @@ static int state(void)
 			if (!is(p, 0xe001) || n < 52 || p[28] != 12 ||
 			    memcmp(p + 40, "boot_state_", 11) || !le(p + 20))
 				continue;
-			if (!name_ok(p, n) || le(p + 12) != 1 || (p[51] != '0' && p[51] != '1'))
+			if (!name_ok(p, n) || le(p + 12) != 1 || p[51] < '0' || p[51] > '2')
 				return 1;
 			v = le(p + 16);
 			if (v == best)
@@ -306,5 +348,7 @@ int main(int argc, char **argv)
 		return same(argv[2], argv[3]);
 	if (argc == 4 && !strcmp(argv[1], "other"))
 		return number(argv[2], argv[3]);
+	if (argc == 5 && !strcmp(argv[1], "tag"))
+		return retag(argv[2], argv[3], argv[4]);
 	return 1;
 }

@@ -27,7 +27,7 @@ def data(ino, content, offset, size, version):
 
 def boot(number, openwrt=True, fill=b'k', marker=True):
     """As mkfs.jffs2 writes it: names and pieces of the files one after the other, blocks filled up"""
-    files = [(b'94908.dtb', b'dtb' + (b'\0rt-ac86u-dual-boot\0' if marker else b'') + b'-' * 9000),
+    files = [(b'94908.dtb', b'dtb' + (b'\0rt-ac86u-dual-boot\0' if marker else b'') + (b'rt-ac86u-dual-boot-keeps\0' if marker == 'keeps' else b'') + b'-' * 9000),
              (b'cferam.' + number.encode(), b'c' * 200000), (b'vmlinux.lz', fill * 1500000)]
     if openwrt: files.insert(0, (b'1-openwrt', b''))
     out, version = b'', 0
@@ -57,7 +57,7 @@ def ubi(seq, text, leb=12, blocks=16):
     return out
 
 def choice(state, version=8242, ino=9):
-    old = dirent(b'boot_state_%d' % (1 - state), ino, version - 2)
+    old = dirent(b'boot_try' if state == 2 else b'boot_state_%d' % (1 - state), ino, version - 2)
     return pad(old + dirent(b'boot_state_%d' % state, 0, version - 1) + dirent(b'boot_state_%d' % state, ino, version), 8 * M)
 
 STANDINS = r'''set -eu
@@ -80,6 +80,12 @@ bcm4908img() {
     esac
 }
 mtd() {
+    if [ "$1 $2 ${4-} ${6-}" = "-q -p write backup" ]; then      # one block, erased first
+        step || return 1
+        test "$(($3 % 131072))" = 0
+        dd if="$5" of=ROOT/dev/mtdBACKUPro bs=131072 seek="$(($3 / 131072))" conv=notrunc 2>/dev/null
+        return
+    fi
     test "$1 $3" = "write backup"
     step || return 1
     dd if="$2" of=ROOT/dev/mtdBACKUPro bs=1048576 conv=notrunc 2>/dev/null
@@ -102,7 +108,8 @@ mount() {
 }
 umount() {
     if grep -q 'jffs2 rw' ROOT/proc/mounts; then
-        if [ -f "$1/boot_state_0" ]; then echo 0 > ROOT/marker; else echo 1 > ROOT/marker; fi
+        test ! -e "$1/boot_try"
+        for c in 0 1 2; do if [ -f "$1/boot_state_$c" ]; then echo $c > ROOT/marker; fi; done
         n=$(($(cat ROOT/changes) + 1)); echo $n > ROOT/changes
         cp "ROOT/choice$(cat ROOT/marker).$n" ROOT/dev/mtd12ro
     fi
@@ -145,15 +152,16 @@ class Router:
         s.write(f'dev/mtd{s.n["bootfs"]}ro', pad(boot(running), 8 * M)); s.write(f'dev/mtd{s.n["ubi"]}ro', ubi(5, b'this') + FF * M)
         s.write(f'dev/mtd{s.n["backup"]}ro', other[0]); s.write(f'dev/mtd{s.n["storage"]}ro', other[1])
         s.write('changes', 0)
-        for c in (0, 1):
-            for n in (1, 2): s.write(f'choice{c}.{n}', choice(c, 8242 + 3 * n))
+        s.write('etc/x', '')
+        for c in (0, 1, 2):
+            for n in range(1, 7): s.write(f'choice{c}.{n}', choice(c, 8242 + 3 * n))
         s.write('dev/mtd12ro', choice(state)); s.write('marker', state)
         s.write('steps', 0); s.write('cut', 0); s.write('fail', 0); s.write('rename', RENAME); s.write('format', FORMAT)
         s.image()
         for name in ('worker', 'setup', 'dualboot'):
             t = (src / name).read_text()
             t = t.replace('/rom/usr/lib/ac86u-boot/native', '/rom/native')
-            for x in ('/tmp/', '/dev/mtd', '/sys/', '/proc/', '/rom/', '/usr/lib/ac86u-boot'):
+            for x in ('/tmp/', '/etc/', '/dev/mtd', '/sys/', '/proc/', '/rom/', '/usr/lib/ac86u-boot'):
                 t = t.replace(x, str(s.root) + ('/base' if x.startswith('/usr') else x))
             t = t.replace('/sbin/reboot', 'touch rebooted').replace('test -c', 'test -f')
             if name == 'worker':
@@ -193,12 +201,78 @@ def installs(slot, running, what, state, want):
     assert newer(running, want) == (state == 0), where                                          # it stays the one that starts
     s = r.status(); assert s['state'] == 'ready' and s['preferred'] == slot and s['numbers'] == {slot: running, r.to: want}, (where, s)
     assert r.run('verify') == 0, r.out
-    assert r.run('next', r.to) == 0 and 'selected persistently' in r.out, (where, r.out)        # and the switch works
+    assert r.run('next', r.to, '--keep') == 0 and 'selected persistently' in r.out, (where, r.out)    # and the switch works
     assert r.read(12) == (r.root / f'choice{1 - state}.1').read_bytes(), where
     assert r.status()['preferred'] == r.to
     assert r.setup('--confirm') == 1 and 'next start uses slot' in r.out, r.out                 # not while that one is chosen
     assert r.run('next', slot) == 0 and 'Kept slot' in r.out and r.status()['preferred'] == slot, r.out
-    return 'installs next to %s %s, choice %d, as %s; switch and back' % (slot, running, state, want)
+    tries(r, running, want)
+    return 'installs next to %s %s, choice %d, as %s; switch and back; try and back' % (slot, running, state, want)
+
+def note(r): p = r.root / 'etc/ac86u-boot.try'; return p.read_text().split() if p.exists() else None
+def tries(r, running, had):
+    """The other one is started once: it must have the newer number, and only the block with the number may change"""
+    before = r.flash(); slot = r.slot; assert r.run('next', r.to) == 0 and 'tried once' in r.out and 'selected for a try' in r.out, r.out
+    after = r.flash(); s = r.status(); number = s['numbers'][r.to]
+    assert s['once'] and s['preferred'] == r.to and newer(number, running) and s['numbers'][slot] == running, s
+    assert all(after[k] == before[k] for k in ('bootfs', 'ubi', 'storage')) and (r.root / 'marker').read_text().strip() == '2'
+    blocks = [i for i in range(0, 8 * M, BLOCK) if after['backup'][i:i + BLOCK] != before['backup'][i:i + BLOCK]]
+    assert len(blocks) == (0 if newer(had, running) else 1) and (number == had) == (not blocks), (blocks, had, number)
+    assert note(r) == [r.to, str(s['version'])] and not (r.root / 'etc/ac86u-boot.block').exists()
+    assert r.run('next', r.to) == 0 and 'already selected' in r.out, r.out
+    assert r.run('next', slot) == 0 and 'Kept slot' in r.out, r.out                              # changed my mind
+    s = r.status(); assert s['preferred'] == slot and 'once' not in s and note(r) is None, s
+
+def older_version():
+    r = Router('A', '017', other('016'), 0); assert r.run('next', 'B') == 0 and 'cannot keep itself' in r.out, r.out
+    assert r.status()['older'] and r.run('next', 'B', '--keep') == 0 and 'persistently' in r.out, r.out
+    s = r.status(); assert s['preferred'] == 'B' and 'once' not in s and note(r) is None, s
+    r = Router('A', '017', other('016', marker='keeps'), 0); assert r.run('next', 'B') == 0 and 'does not run well' in r.out and 'older' not in r.status(), r.out
+    return 'a version that cannot keep itself: says so'
+
+def started(r): return subprocess.run(['sh', str(r.root / 'base/worker'), 'started'], cwd=r.root, text=True, capture_output=True).stdout.strip()
+def in_trial(slot):
+    """What the bootloader leaves for the tried one: it has the newer number, and the choice is the older one"""
+    def fresh(): return Router(slot, '018', other('017', marker='keeps'), 1)
+    r = fresh(); before = r.flash(); s = r.status(); assert s['trial'] and s['preferred'] == r.to and started(r) == f'trial {r.to}', (s, started(r))
+    assert r.setup('--confirm') == 1 and r.flash() == before, r.out
+    assert r.run('keep') == 0 and 'stays from now on' in r.out, r.out
+    s = r.status(); assert s['preferred'] == slot and 'trial' not in s and started(r) == 'default', s
+    assert r.run('keep') == 0 and 'not a try' in r.out
+    r = fresh(); assert r.run('next', slot) == 0 and r.status()['preferred'] == slot, r.out      # the same in other words
+    r = fresh(); before = r.flash(); assert r.run('next', r.to) == 0, r.out                      # back: nothing to write
+    s = r.status(); assert r.flash() == before and s['preferred'] == r.to and 'trial' not in s, s
+    assert r.run('next', slot) == 0 and r.status()['preferred'] == slot, r.out
+    b, u = other('017'); r = Router(slot, '018', (b, FF * len(u)), 1); assert started(r) == f'alone {r.to}', started(r)
+    return f'a try in slot {slot}: keep, go back, and what the trial service is told'
+
+def came_back(slot):
+    r = Router(slot, '017', other('016', marker='keeps'), 0); assert r.run('next', r.to) == 0, r.out; v = r.status()['version']
+    r.write('dev/mtd12ro', choice(1, v)); r.write('marker', 1); subprocess.run(f'rm -rf {r.root}/tmp/ac86u*', shell=True)      # as the bootloader
+    assert started(r) == f'returned {r.to}', started(r)
+    r.write('tmp/ac86u-boot.returned', r.to); assert r.status()['returned'] == r.to and r.run('status') == 0 and 'did not stay' in r.out, r.out
+    r.write('dev/mtd12ro', choice(1, v + 3)); assert started(r) == 'forget'                      # kept, and later chosen again
+    return f'back in slot {slot} after a try that failed: says so'
+
+def try_cut(slot, step):
+    r = Router(slot, '017', other('016', marker='keeps'), 0); before = r.flash(); r.write('cut', step); assert r.run('next', r.to) != 0
+    r.write('cut', 0); after = r.flash(); assert all(after[k] == before[k] for k in ('bootfs', 'ubi', 'storage'))
+    subprocess.run(['rm', '-rf', str(r.root / 'tmp/ac86u_sel')], check=True); (r.root / 'proc/mounts').write_text('/dev/ubi0_1 /overlay ubifs rw,noatime 0 0\n')
+    s = r.status()
+    if step == 1: assert after == before and s['state'] == 'ready' and s['preferred'] == slot, s
+    else:
+        assert s == dict(state='single', current=slot, preferred=slot, holds='interrupted'), s
+        assert r.run('status') == 0 and f'To go on: dualboot next {r.to}' in r.out, r.out
+    # The bootloader starts the only one there is and turns "once" into "older", as after every start with that choice
+    if (r.root / 'marker').read_text().strip() == '2': r.write('marker', 1); r.write('dev/mtd12ro', choice(1, 8300)); [r.write(f'choice{c}.{n}', choice(c, 8300 + 3 * n)) for c in (0, 1, 2) for n in range(1, 7)]
+    assert r.run('next', r.to) == 0 and 'tried once' in r.out, r.out
+    s = r.status(); assert s['numbers'][r.to] == '018' and s['once'], s
+    return f'power cut before write {step} of a try from {slot}: the running one stays, a second "next" works'
+
+def try_fails(step):
+    r = Router('A', '017', other('016', marker='keeps'), 0); r.write('fail', step); assert r.run('next', 'B') == 0, r.out
+    s = r.status(); assert s['numbers']['B'] == '018' and s['once'], s
+    return f'write {step} of a try fails once: written again'
 
 def refuses(name, text, change=None, args=('--confirm',), state=0, **k):
     r = Router('A', '008', other('007'), state, **k)
@@ -250,7 +324,7 @@ def m_pair():
         r = Router(slot, '016' if slot == 'A' else '017', other('017' if slot == 'A' else '016'), state); s = r.status()
         assert s == dict(state='ready', current=slot, preferred=slot, version=8242, numbers=dict(A='016', B='017')), s
         assert r.run('status') == 0 and r.out == f'Running {slot}   Next {slot}   Selector version 8242\n', r.out
-        assert r.run('list') == 0 and r.run('verify') == 0 and r.run(r.to) == 0 and r.status()['preferred'] == r.to
+        assert r.run('list') == 0 and r.run('verify') == 0 and r.run('next', r.to, '--keep') == 0 and r.status()['preferred'] == r.to
         assert r.read(12) == (r.root / f'choice{1 - state}.1').read_bytes()
     return '016 and 017 as before, both directions'
 
@@ -263,7 +337,7 @@ def rescue():
 
 def cli():
     r = Router('A', '016', other('017'), 1)
-    for a in ([], ['setup'], ['setup', '--confirm'], ['setup', 'x', '--force'], ['next', 'C'], ['setup', 'x', '--confirm', 'y']): assert r.run(*a) == 2, a
+    for a in ([], ['setup'], ['setup', '--confirm'], ['setup', 'x', '--force'], ['next', 'C'], ['next', 'B', '--now'], ['keep', 'B'], ['setup', 'x', '--confirm', 'y']): assert r.run(*a) == 2, a
     return 'wrong arguments'
 
 def none(b, u): return b, u
@@ -291,7 +365,8 @@ jobs += [(lambda k: refuses(**k), (k,)) for k in (
     dict(name='a second disk in use', text='in use as a disk', change=W('sys/class/ubi/ubi1/mtd_num', 8)),
     dict(name='while the other half starts next', text='next start uses slot B', state=1),
     dict(name='during another operation', text='busy', change=lambda r: r.write('tmp/ac86u-boot.reboot', '') or r.write('tmp/ac86u-boot.failed', '') or (r.root / 'tmp/ac86u-boot.failed').unlink() or (r.root / 'tmp/ac86u-boot.reboot').rename(r.root / 'tmp/ac86u_sel')))[:-1]]
-jobs += [(onedisk, ()), (m_pair, ()), (rescue, ()), (cli, ()), (next_is_other, ())]
+jobs += [(onedisk, ()), (m_pair, ()), (rescue, ()), (cli, ()), (next_is_other, ()), (older_version, ())]
+jobs += [(f, (s,)) for f in (in_trial, came_back) for s in 'AB'] + [(try_cut, (s, n)) for s in 'AB' for n in (1, 2)] + [(try_fails, (n,)) for n in (1, 2)]
 
 def one(job):
     try: return True, job[0](*job[1])

@@ -15,6 +15,7 @@ ssh root@192.168.1.1 dualboot status
 |---|---|
 | `Running A   Next A` and a version | Two installations. A runs now and at the next start |
 | `Running A   Next B` and a version | Two installations. A runs now, B at the next start |
+| The same, and a line with `Trial` | A runs for a try. It stays after a minute, see [Switch](#switch) |
 | It mentions `dualboot setup IMAGE` | One installation. The next section adds the second |
 | `unsupported layout or selector` | An image before v0.9.3-beta.3 with one installation, or something unexpected. [Update](update.md) first |
 
@@ -59,31 +60,47 @@ still starts too, and you can run the command again.
 
 ## Switch
 
-Use a cable and do not cut the power.
-
-> [!WARNING]
-> **There is no automatic way back** if the other installation does not start. Turning the router off and on does not help, because the choice
-> stays. You would need the [rescue mode](recovery.md#5-rescue-mode), and an upload there may replace either of the two.
+The other installation starts **for a try**. If it runs well for a minute, it stays. If not, the present one comes back by itself. Do not cut the
+power while you select.
 
 **In LuCI:**
 
 1. Open System > Dual Boot. The one that runs shows `Running · Default`.
-2. Click **Select slot B** and confirm. Wait until B shows `Selected for next boot`.
+2. Click **Try slot B** and confirm. Wait until B shows `Tried at the next start`.
 3. Click **Reboot into slot B** and confirm.
 
-**In the Terminal** it is the same in two steps. Go on to the second only if the first ends with `Slot B selected persistently`:
+**In the Terminal** it is the same in two steps. Go on to the second only if the first ends with `Slot B selected for a try`:
 
 ```bash
-ssh root@192.168.1.1 'dualboot verify && dualboot next B'
+ssh root@192.168.1.1 dualboot next B
 ```
 
 ```bash
 ssh root@192.168.1.1 reboot
 ```
 
-To go back, do the same with A. The choice stays until you change it, also after a power cut.
+To go back, do the same with A. Once an installation has stayed, it starts every time until you choose the other one, also after a power cut.
 
 Changed your mind before the restart? Select the one that is running again: `dualboot next A`.
+
+### When it comes back by itself
+
+| The new one | What happens |
+|---|---|
+| cannot be loaded, crashes or freezes | The router restarts and the one from before starts |
+| starts, but has no network, or neither SSH nor LuCI | After 10 minutes the router restarts, and the one from before starts |
+| is restarted or loses power in the first minute | The one from before starts. Try again |
+
+`dualboot status` and LuCI then say that the other one was tried and did not stay.
+
+- **Wi-Fi and the internet are not checked.** If you use the router over Wi-Fi only, have a cable ready: a new installation starts with Wi-Fi off.
+- **Do not update or restart during the try.** `dualboot status` says `Trial` as long as it lasts. `dualboot keep`, or **Keep slot B** in LuCI, ends it at once.
+- If the router shows no sign of life for some minutes, turn it off and on once.
+- **The other one must have v0.9.3-beta.4 or later** to stay by itself. An older one runs until the next restart, and `dualboot status` says so. Renew it with
+  `dualboot setup`, or start it for good with `dualboot next B --keep`. After that there is no automatic way back.
+
+On the test router, one try stayed, and one that was restarted too early led back to the installation from before. Crashes, a missing network and power
+cuts were tested in a [virtual router](testing.md#in-a-virtual-router) only.
 
 ## After the switch
 
@@ -101,7 +118,7 @@ ssh-keygen -R 192.168.1.1
 ## Updates
 
 An [update](update.md) goes to the installation that is running. The other one stays as it is. Before you update, `dualboot status` must show the
-same letter twice. If not, restart, or select the running one again.
+same letter twice. If not, wait until the try is over, restart, or select the running one again.
 
 To update the other one, start it and update it there. `dualboot setup` works too, but erases its settings.
 
