@@ -1,0 +1,593 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] mac80211: brcmfmac: add optional BCM4908 Runner DHD RX/TX offload hooks
+
+Add patch 901 to package/kernel/mac80211/patches/brcm so brcmfmac can
+hand H2D_RXPOST, D2H_RXCPL, D2H_TXCPL, and TX flowrings over to
+ac86u_runner_nat when active.
+
+---
+diff --git a/package/kernel/mac80211/patches/brcm/901-wifi-brcmfmac-add-bcm4908-runner-dhd-rx-offload.patch b/package/kernel/mac80211/patches/brcm/901-wifi-brcmfmac-add-bcm4908-runner-dhd-rx-offload.patch
+new file mode 100644
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/901-wifi-brcmfmac-add-bcm4908-runner-dhd-rx-offload.patch
+@@ -0,0 +1,580 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: add optional BCM4908 Runner DHD RX and TX hooks
++
++When CONFIG_BCM4908_RUNNER_DHD is enabled and a Runner offload provider
++registers via bcm4908_runner_dhd_register(), allocate idxbuf and the
++msgbuf rings from the provider's low-memory pool. Configure RX and TX
++completion doorbells and notify the provider about interface and flow
++ring changes. Unselected radios and systems without a provider retain
++the normal host data path.
++
++---
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bus.h
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/bus.h
++@@ -11,6 +11,9 @@
++ #include <linux/device.h>
++ #include <linux/mutex.h>
++ #include "debug.h"
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++#include <linux/bcm4908_runner_dhd.h>
+++#endif
++ 
++ /* IDs of the 6 default common rings of msgbuf protocol */
++ #define BRCMF_H2D_MSGRING_CONTROL_SUBMIT	0
++@@ -131,6 +134,11 @@ struct brcmf_bus_msgbuf {
++ 	u16 max_submissionrings;
++ 	u16 max_completionrings;
++ 	bool tx_llcsnap;
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	const struct bcm4908_runner_dhd_ops *runner_dhd_ops;
+++	struct bcm4908_runner_dhd_rx_cfg runner_dhd_rx;
+++	bool runner_dhd_rx_on;
+++#endif
++ };
++ 
++ 
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/core.c
++@@ -6,6 +6,7 @@
++ #include <linux/kernel.h>
++ #include <linux/etherdevice.h>
++ #include <linux/module.h>
+++#include <linux/pci.h>
++ #include <linux/inetdevice.h>
++ #include <linux/property.h>
++ #include <net/cfg80211.h>
++@@ -678,6 +679,13 @@ int brcmf_net_attach(struct brcmf_if *ifp, bool locked)
++ 
++ 	ndev->priv_destructor = brcmf_cfg80211_free_vif;
++ 	brcmf_dbg(INFO, "%s: Broadcom Dongle Host Driver\n", ndev->name);
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (drvr->bus_if && drvr->bus_if->msgbuf &&
+++	    drvr->bus_if->msgbuf->runner_dhd_ops &&
+++	    drvr->bus_if->msgbuf->runner_dhd_rx_on)
+++		drvr->bus_if->msgbuf->runner_dhd_ops->if_update(
+++			to_pci_dev(drvr->bus_if->dev), ifp->ifidx, ndev);
+++#endif
++ 	return 0;
++ 
++ fail:
++@@ -688,6 +696,15 @@ fail:
++ 
++ void brcmf_net_detach(struct net_device *ndev, bool locked)
++ {
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	struct brcmf_if *ifp = netdev_priv(ndev);
+++	if (ifp && ifp->drvr && ifp->drvr->bus_if &&
+++	    ifp->drvr->bus_if->msgbuf &&
+++	    ifp->drvr->bus_if->msgbuf->runner_dhd_ops &&
+++	    ifp->drvr->bus_if->msgbuf->runner_dhd_rx_on)
+++		ifp->drvr->bus_if->msgbuf->runner_dhd_ops->if_update(
+++			to_pci_dev(ifp->drvr->bus_if->dev), ifp->ifidx, NULL);
+++#endif
++ 	if (ndev->reg_state == NETREG_REGISTERED) {
++ 		if (locked)
++ 			cfg80211_unregister_netdevice(ndev);
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/msgbuf.c
++@@ -12,6 +12,8 @@
++ #include <linux/netdevice.h>
++ #include <linux/etherdevice.h>
++ #include <linux/unaligned.h>
+++#include <linux/delay.h>
+++#include <linux/pci.h>
++ 
++ #include <brcmu_utils.h>
++ #include <brcmu_wifi.h>
++@@ -48,6 +50,9 @@
++ #define MSGBUF_TYPE_RX_CMPLT			0x12
++ #define MSGBUF_TYPE_LPBK_DMAXFER		0x13
++ #define MSGBUF_TYPE_LPBK_DMAXFER_CMPLT		0x14
+++#define MSGBUF_TYPE_D2H_RING_CONFIG		0x20
+++#define MSGBUF_TYPE_D2H_RING_CONFIG_CMPLT	0x22
+++#define D2H_RING_CONFIG_SUBTYPE_SOFT_DOORBELL	1
++ 
++ #define NR_TX_PKTIDS				2048
++ #define NR_RX_PKTIDS				1024
++@@ -115,6 +120,19 @@ struct msgbuf_rx_bufpost {
++ 	struct msgbuf_buf_addr		data_buf_addr;
++ };
++ 
+++struct msgbuf_d2h_ring_config {
+++	struct msgbuf_common_hdr	msg;
+++	__le16				sub_type;
+++	__le16				ring_id;
+++	__le32				rsvd0;
+++	__le32				value;
+++	__le32				rsvd1;
+++	struct msgbuf_buf_addr		haddr;
+++	__le16				items;
+++	__le16				time_threshold;
+++	__le32				rsvd2;
+++};
+++
++ struct msgbuf_rx_ioctl_resp_or_event {
++ 	struct msgbuf_common_hdr	msg;
++ 	__le16				host_buf_len;
++@@ -243,6 +261,9 @@ struct brcmf_msgbuf {
++ 	u32 max_rxbufpost;
++ 	u16 rx_metadata_offset;
++ 	bool tx_llcsnap;
+++	bool runner_dhd_rx_on;
+++	bool runner_dhd_tx_on;
+++	DECLARE_BITMAP(runner_dhd_flowrings, 512);
++ 	u32 rxbufpost;
++ 
++ 	u32 max_ioctlrespbuf;
++@@ -558,6 +579,16 @@ brcmf_msgbuf_remove_flowring(struct brcmf_msgbuf *msgbuf, u16 flowid)
++ 
++ 	dma_sz = BRCMF_H2D_TXFLOWRING_MAX_ITEM * BRCMF_H2D_TXFLOWRING_ITEMSIZE;
++ 	dma_buf = msgbuf->flowrings[flowid]->buf_addr;
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (flowid < 512 && test_and_clear_bit(flowid, msgbuf->runner_dhd_flowrings) &&
+++	    msgbuf->drvr->bus_if->msgbuf &&
+++	    msgbuf->drvr->bus_if->msgbuf->runner_dhd_ops) {
+++		const struct bcm4908_runner_dhd_ops *ops =
+++			msgbuf->drvr->bus_if->msgbuf->runner_dhd_ops;
+++		ops->free_ring(to_pci_dev(msgbuf->drvr->bus_if->dev), dma_sz,
+++			       dma_buf, msgbuf->flowring_dma_handle[flowid]);
+++	} else
+++#endif
++ 	dma_free_coherent(msgbuf->drvr->bus_if->dev, dma_sz, dma_buf,
++ 			  msgbuf->flowring_dma_handle[flowid]);
++ 
++@@ -621,6 +652,17 @@ brcmf_msgbuf_flowring_create_worker(struct brcmf_msgbuf *msgbuf,
++ 
++ 	flowid = work->flowid;
++ 	dma_sz = BRCMF_H2D_TXFLOWRING_MAX_ITEM * BRCMF_H2D_TXFLOWRING_ITEMSIZE;
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (msgbuf->runner_dhd_tx_on && flowid < 512 &&
+++	    drvr->bus_if->msgbuf && drvr->bus_if->msgbuf->runner_dhd_ops) {
+++		u32 ridx;
+++		dma_buf = drvr->bus_if->msgbuf->runner_dhd_ops->alloc_ring(
+++			to_pci_dev(drvr->bus_if->dev), dma_sz,
+++			&msgbuf->flowring_dma_handle[flowid], &ridx);
+++		if (dma_buf)
+++			set_bit(flowid, msgbuf->runner_dhd_flowrings);
+++	} else
+++#endif
++ 	dma_buf = dma_alloc_coherent(msgbuf->drvr->bus_if->dev, dma_sz,
++ 				     &msgbuf->flowring_dma_handle[flowid],
++ 				     GFP_KERNEL);
++@@ -768,6 +810,48 @@ static void brcmf_msgbuf_txflow(struct brcmf_msgbuf *msgbuf, u16 flowid)
++ 	u8 ifidx;
++ 
++ 	commonring = msgbuf->flowrings[flowid];
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (msgbuf->runner_dhd_tx_on &&
+++	    flowid < 512 && test_bit(flowid, msgbuf->runner_dhd_flowrings) &&
+++	    drvr->bus_if->msgbuf && drvr->bus_if->msgbuf->runner_dhd_ops &&
+++	    drvr->bus_if->msgbuf->runner_dhd_ops->tx_xmit) {
+++		const struct bcm4908_runner_dhd_ops *ops =
+++			drvr->bus_if->msgbuf->runner_dhd_ops;
+++		bool retry = false;
+++		int err;
+++
+++		brcmf_commonring_lock(commonring);
+++		while (brcmf_flowring_qlen(flow, flowid)) {
+++			if (flow->rings[flowid]->status != RING_OPEN)
+++				break;
+++			skb = brcmf_flowring_dequeue(flow, flowid);
+++			if (!skb)
+++				break;
+++			ifidx = brcmf_flowring_ifidx_get(flow, flowid);
+++			skb_orphan(skb);
+++			err = ops->tx_xmit(to_pci_dev(drvr->bus_if->dev), flowid,
+++					   ifidx, skb->priority & 0x07, skb);
+++			/* Keep the frame only while the radio runs. Once the
+++			 * bus is down nothing drains, so drop it instead.
+++			 */
+++			retry = err == -EBUSY &&
+++				drvr->bus_if->state == BRCMF_BUS_UP;
+++			if (retry) {
+++				brcmf_flowring_reinsert(flow, flowid, skb);
+++				set_bit(flowid, msgbuf->flow_map);
+++				break;
+++			}
+++			brcmf_txfinalize(brcmf_get_ifp(drvr, ifidx), skb, !err);
+++		}
+++		brcmf_commonring_unlock(commonring);
+++		if (retry) {
+++			/* txflow_work runs in process context. Let completions drain. */
+++			usleep_range(500, 1000);
+++			queue_work(msgbuf->txflow_wq, &msgbuf->txflow_work);
+++		}
+++		return;
+++	}
+++#endif
++ 	if (!brcmf_commonring_write_available(commonring))
++ 		return;
++ 
++@@ -1340,6 +1424,31 @@ brcmf_msgbuf_process_flow_ring_create_response(struct brcmf_msgbuf *msgbuf,
++ 	brcmf_dbg(MSGBUF, "Flowring %d Create response status %d\n", flowid,
++ 		  status);
++ 
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (msgbuf->runner_dhd_tx_on &&
+++	    flowid < 512 && test_bit(flowid, msgbuf->runner_dhd_flowrings) &&
+++	    drvr->bus_if->msgbuf && drvr->bus_if->msgbuf->runner_dhd_ops &&
+++	    drvr->bus_if->msgbuf->runner_dhd_ops->tx_flowring_create) {
+++		/* TX_POST flags carry 802.1D priority. Pick a priority that
+++		 * maps back to this ring in brcmf_flowring_prio2fifo[].
+++		 */
+++		static const u8 fifo_prio[] = { 0, 1, 4, 6 };
+++		struct brcmf_flowring_ring *ring = msgbuf->flow->rings[flowid];
+++		struct brcmf_flowring_hash *hash = &msgbuf->flow->hash[ring->hash_id];
+++		int err;
+++
+++		err = drvr->bus_if->msgbuf->runner_dhd_ops->tx_flowring_create(
+++				to_pci_dev(drvr->bus_if->dev), flowid,
+++				hash->ifidx, hash->mac, hash->fifo < 4 ? fifo_prio[hash->fifo] : 0,
+++				msgbuf->flowring_dma_handle[flowid],
+++				BRCMF_H2D_TXFLOWRING_MAX_ITEM);
+++		if (err) {
+++			bphy_err(drvr, "Runner rejected flowring %u: %d\n", flowid, err);
+++			brcmf_msgbuf_delete_flowring(drvr, flowid);
+++			return;
+++		}
+++	}
+++#endif
++ 	brcmf_flowring_open(msgbuf->flow, flowid);
++ 
++ 	brcmf_msgbuf_schedule_txdata(msgbuf, flowid, true);
++@@ -1418,6 +1527,9 @@ static void brcmf_msgbuf_process_msgtype(struct brcmf_msgbuf *msgbuf, void *buf)
++ 		brcmf_dbg(MSGBUF, "MSGBUF_TYPE_RX_CMPLT\n");
++ 		brcmf_msgbuf_process_rx_complete(msgbuf, buf);
++ 		break;
+++	case MSGBUF_TYPE_D2H_RING_CONFIG_CMPLT:
+++		brcmf_dbg(MSGBUF, "MSGBUF_TYPE_D2H_RING_CONFIG_CMPLT\n");
+++		break;
++ 	default:
++ 		bphy_err(drvr, "Unsupported msgtype %d\n", msg->msgtype);
++ 		break;
++@@ -1467,10 +1579,14 @@ int brcmf_proto_msgbuf_rx_trigger(struct device *dev)
++ 	u32 flowid;
++ 	int qlen;
++ 
++-	buf = msgbuf->commonrings[BRCMF_D2H_MSGRING_RX_COMPLETE];
++-	brcmf_msgbuf_process_rx(msgbuf, buf);
++-	buf = msgbuf->commonrings[BRCMF_D2H_MSGRING_TX_COMPLETE];
++-	brcmf_msgbuf_process_rx(msgbuf, buf);
+++	if (!msgbuf->runner_dhd_rx_on) {
+++		buf = msgbuf->commonrings[BRCMF_D2H_MSGRING_RX_COMPLETE];
+++		brcmf_msgbuf_process_rx(msgbuf, buf);
+++	}
+++	if (!msgbuf->runner_dhd_tx_on) {
+++		buf = msgbuf->commonrings[BRCMF_D2H_MSGRING_TX_COMPLETE];
+++		brcmf_msgbuf_process_rx(msgbuf, buf);
+++	}
++ 	buf = msgbuf->commonrings[BRCMF_D2H_MSGRING_CONTROL_COMPLETE];
++ 	brcmf_msgbuf_process_rx(msgbuf, buf);
++ 
++@@ -1506,6 +1622,17 @@ void brcmf_msgbuf_delete_flowring(struct brcmf_pub *drvr, u16 flowid)
++ 	flow->rings[flowid]->status = RING_CLOSING;
++ 	brcmf_commonring_unlock(commonring_del);
++ 
+++	/* Quiesce Runner once in sleepable context. Keep the dongle's indices
+++	 * intact until the delete response releases the ring.
+++	 */
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (msgbuf->runner_dhd_tx_on &&
+++	    flowid < 512 && test_bit(flowid, msgbuf->runner_dhd_flowrings) &&
+++	    drvr->bus_if->msgbuf && drvr->bus_if->msgbuf->runner_dhd_ops &&
+++	    drvr->bus_if->msgbuf->runner_dhd_ops->tx_flowring_delete)
+++		drvr->bus_if->msgbuf->runner_dhd_ops->tx_flowring_delete(
+++			to_pci_dev(drvr->bus_if->dev), flowid);
+++#endif
++ 	/* wait for commonring txflow finished */
++ 	while (retry && atomic_read(&commonring_del->outstanding_tx)) {
++ 		usleep_range(5000, 10000);
++@@ -1706,18 +1833,73 @@ int brcmf_proto_msgbuf_attach(struct brcmf_pub *drvr)
++ 		goto fail;
++ 
++ 
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (if_msgbuf->runner_dhd_ops) {
+++		struct bcm4908_runner_dhd_wakeup wakeup = {};
+++		int rerr = if_msgbuf->runner_dhd_ops->rx_attach(
+++			to_pci_dev(drvr->bus_if->dev),
+++			&if_msgbuf->runner_dhd_rx, &wakeup);
+++		if (!rerr && wakeup.rx_cpl_reg) {
+++			struct brcmf_commonring *ctrl = msgbuf->commonrings[BRCMF_H2D_MSGRING_CONTROL_SUBMIT];
+++			void *ptr;
+++			brcmf_commonring_lock(ctrl);
+++			ptr = brcmf_commonring_reserve_for_write(ctrl);
+++			if (ptr) {
+++				struct msgbuf_d2h_ring_config *rc = ptr;
+++				memset(rc, 0, sizeof(*rc));
+++				rc->msg.msgtype = MSGBUF_TYPE_D2H_RING_CONFIG;
+++				rc->msg.request_id = cpu_to_le32(0x000face0);
+++				rc->sub_type = cpu_to_le16(D2H_RING_CONFIG_SUBTYPE_SOFT_DOORBELL);
+++				rc->ring_id = cpu_to_le16(BRCMF_D2H_MSGRING_RX_COMPLETE);
+++				rc->value = cpu_to_le32(wakeup.rx_cpl_val);
+++				rc->haddr.low_addr = cpu_to_le32(wakeup.rx_cpl_reg);
+++				rc->haddr.high_addr = 0;
+++				rc->items = cpu_to_le16(1);
+++				rc->time_threshold = 0;
+++				brcmf_commonring_write_complete(ctrl);
+++				msgbuf->runner_dhd_rx_on = true;
+++				if_msgbuf->runner_dhd_rx_on = true;
+++			}
+++			brcmf_commonring_unlock(ctrl);
+++			if (msgbuf->runner_dhd_rx_on && wakeup.tx_cpl_reg &&
+++			    if_msgbuf->runner_dhd_ops->tx_xmit &&
+++			    if_msgbuf->runner_dhd_ops->tx_flowring_create) {
+++				brcmf_commonring_lock(ctrl);
+++				ptr = brcmf_commonring_reserve_for_write(ctrl);
+++				if (ptr) {
+++					struct msgbuf_d2h_ring_config *rc = ptr;
+++					memset(rc, 0, sizeof(*rc));
+++					rc->msg.msgtype = MSGBUF_TYPE_D2H_RING_CONFIG;
+++					rc->msg.request_id = cpu_to_le32(0x000face1);
+++					rc->sub_type = cpu_to_le16(D2H_RING_CONFIG_SUBTYPE_SOFT_DOORBELL);
+++					rc->ring_id = cpu_to_le16(BRCMF_D2H_MSGRING_TX_COMPLETE);
+++					rc->value = cpu_to_le32(wakeup.tx_cpl_val);
+++					rc->haddr.low_addr = cpu_to_le32(wakeup.tx_cpl_reg);
+++					rc->haddr.high_addr = 0;
+++					rc->items = cpu_to_le16(1);
+++					rc->time_threshold = 0;
+++					brcmf_commonring_write_complete(ctrl);
+++					msgbuf->runner_dhd_tx_on = true;
+++				}
+++				brcmf_commonring_unlock(ctrl);
+++			}
+++		}
+++	}
+++#endif
++ 	brcmf_dbg(MSGBUF, "Feeding buffers, rx data %d, rx event %d, rx ioctl resp %d\n",
++ 		  msgbuf->max_rxbufpost, msgbuf->max_eventbuf,
++ 		  msgbuf->max_ioctlrespbuf);
++-	count = 0;
++-	do {
++-		brcmf_msgbuf_rxbuf_data_fill(msgbuf);
++-		if (msgbuf->max_rxbufpost != msgbuf->rxbufpost)
++-			msleep(10);
++-		else
++-			break;
++-		count++;
++-	} while (count < 10);
+++	if (!msgbuf->runner_dhd_rx_on) {
+++		count = 0;
+++		do {
+++			brcmf_msgbuf_rxbuf_data_fill(msgbuf);
+++			if (msgbuf->max_rxbufpost != msgbuf->rxbufpost)
+++				msleep(10);
+++			else
+++				break;
+++			count++;
+++		} while (count < 10);
+++	}
++ 	brcmf_msgbuf_rxbuf_event_post(msgbuf);
++ 	brcmf_msgbuf_rxbuf_ioctlresp_post(msgbuf);
++ 
++@@ -1762,6 +1944,10 @@ void brcmf_proto_msgbuf_detach(struct brcmf_pub *drvr)
++ 			list_del(&work->queue);
++ 			kfree(work);
++ 		}
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++		/* It queues itself again while Runner is busy, and uses flow_map */
+++		cancel_work_sync(&msgbuf->txflow_work);
+++#endif
++ 		kfree(msgbuf->flow_map);
++ 		kfree(msgbuf->txstatus_done_map);
++ 		if (msgbuf->txflow_wq)
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/pcie.c
++@@ -359,6 +359,12 @@ struct brcmf_pciedev_info {
++ 	struct brcmf_mp_device *settings;
++ 	struct brcmf_otp_params otp;
++ 	bool fwseed;
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	const struct bcm4908_runner_dhd_ops *runner_dhd_ops;
+++	u32 runner_dhd_radio_idx;
+++	bool runner_dhd_idxbuf;
+++	bool runner_dhd_rings[BRCMF_NROF_COMMON_MSGRINGS];
+++#endif
++ #ifdef DEBUG
++ 	u32 console_interval;
++ 	bool console_active;
++@@ -1145,6 +1151,29 @@ brcmf_pcie_alloc_dma_and_ring(struct brcmf_pciedev_info *devinfo, u32 ring_id,
++ 		ring_itemsize_array = brcmf_ring_itemsize;
++ 
++ 	size = brcmf_ring_max_item[ring_id] * ring_itemsize_array[ring_id];
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (devinfo->runner_dhd_ops &&
+++	    (ring_id == BRCMF_H2D_MSGRING_RXPOST_SUBMIT ||
+++	     ring_id == BRCMF_D2H_MSGRING_TX_COMPLETE ||
+++	     ring_id == BRCMF_D2H_MSGRING_RX_COMPLETE)) {
+++		dma_buf = devinfo->runner_dhd_ops->alloc_ring(devinfo->pdev,
+++				size, &dma_handle, &devinfo->runner_dhd_radio_idx);
+++		if (dma_buf) {
+++			u64 address = (u64)dma_handle;
+++			devinfo->runner_dhd_rings[ring_id] = true;
+++			brcmf_pcie_write_tcm32(devinfo,
+++				tcm_ring_phys_addr + BRCMF_RING_MEM_BASE_ADDR_OFFSET,
+++				address & 0xffffffff);
+++			brcmf_pcie_write_tcm32(devinfo,
+++				tcm_ring_phys_addr + BRCMF_RING_MEM_BASE_ADDR_OFFSET + 4,
+++				address >> 32);
+++		} else {
+++			dma_buf = brcmf_pcie_init_dmabuffer_for_device(devinfo, size,
+++					tcm_ring_phys_addr + BRCMF_RING_MEM_BASE_ADDR_OFFSET,
+++					&dma_handle);
+++		}
+++	} else
+++#endif
++ 	dma_buf = brcmf_pcie_init_dmabuffer_for_device(devinfo, size,
++ 			tcm_ring_phys_addr + BRCMF_RING_MEM_BASE_ADDR_OFFSET,
++ 			&dma_handle);
++@@ -1195,11 +1224,40 @@ static void brcmf_pcie_release_ringbuffer(struct device *dev,
++ }
++ 
++ 
+++/* The radio rings Runner's doorbells by itself. Stop it before Runner lets go
+++ * of the rings. Without Runner the reset after the release is soon enough.
+++ */
+++static void brcmf_pcie_stop_for_runner(struct brcmf_pciedev_info *devinfo)
+++{
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (devinfo->runner_dhd_ops)
+++		brcmf_pcie_reset_device(devinfo);
+++#endif
+++}
+++
+++
++ static void brcmf_pcie_release_ringbuffers(struct brcmf_pciedev_info *devinfo)
++ {
++ 	u32 i;
++ 
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (devinfo->runner_dhd_ops)
+++		devinfo->runner_dhd_ops->rx_detach(devinfo->pdev);
+++#endif
++ 	for (i = 0; i < BRCMF_NROF_COMMON_MSGRINGS; i++) {
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++		if (devinfo->runner_dhd_rings[i] && devinfo->shared.commonrings[i]) {
+++			struct brcmf_pcie_ringbuf *r = devinfo->shared.commonrings[i];
+++			if (r->commonring.buf_addr)
+++				devinfo->runner_dhd_ops->free_ring(devinfo->pdev,
+++					r->commonring.depth * r->commonring.item_len,
+++					r->commonring.buf_addr, r->dma_handle);
+++			kfree(r);
+++			devinfo->runner_dhd_rings[i] = false;
+++			devinfo->shared.commonrings[i] = NULL;
+++			continue;
+++		}
+++#endif
++ 		brcmf_pcie_release_ringbuffer(&devinfo->pdev->dev,
++ 					      devinfo->shared.commonrings[i]);
++ 		devinfo->shared.commonrings[i] = NULL;
++@@ -1207,12 +1265,26 @@ static void brcmf_pcie_release_ringbuffers(struct brcmf_pciedev_info *devinfo)
++ 	kfree(devinfo->shared.flowrings);
++ 	devinfo->shared.flowrings = NULL;
++ 	if (devinfo->idxbuf) {
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++		if (devinfo->runner_dhd_idxbuf) {
+++			devinfo->runner_dhd_ops->free_ring(devinfo->pdev,
+++				devinfo->idxbuf_sz, devinfo->idxbuf,
+++				devinfo->idxbuf_dmahandle);
+++			devinfo->runner_dhd_idxbuf = false;
+++		} else
+++#endif
++ 		dma_free_coherent(&devinfo->pdev->dev,
++ 				  devinfo->idxbuf_sz,
++ 				  devinfo->idxbuf,
++ 				  devinfo->idxbuf_dmahandle);
++ 		devinfo->idxbuf = NULL;
++ 	}
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	if (devinfo->runner_dhd_ops) {
+++		bcm4908_runner_dhd_put(devinfo->runner_dhd_ops);
+++		devinfo->runner_dhd_ops = NULL;
+++	}
+++#endif
++ }
++ 
++ 
++@@ -1255,9 +1327,26 @@ static int brcmf_pcie_init_ringbuffers(struct brcmf_pciedev_info *devinfo)
++ 	if (devinfo->dma_idx_sz != 0) {
++ 		bufsz = (max_submissionrings + max_completionrings) *
++ 			devinfo->dma_idx_sz * 2;
++-		devinfo->idxbuf = dma_alloc_coherent(&devinfo->pdev->dev, bufsz,
++-						     &devinfo->idxbuf_dmahandle,
++-						     GFP_KERNEL);
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++		if (devinfo->dma_idx_sz == sizeof(u16)) {
+++			devinfo->runner_dhd_ops = bcm4908_runner_dhd_try_get();
+++			if (devinfo->runner_dhd_ops) {
+++				devinfo->idxbuf = devinfo->runner_dhd_ops->alloc_ring(
+++					devinfo->pdev, bufsz, &devinfo->idxbuf_dmahandle,
+++					&devinfo->runner_dhd_radio_idx);
+++				if (devinfo->idxbuf) {
+++					devinfo->runner_dhd_idxbuf = true;
+++				} else {
+++					bcm4908_runner_dhd_put(devinfo->runner_dhd_ops);
+++					devinfo->runner_dhd_ops = NULL;
+++				}
+++			}
+++		}
+++#endif
+++		if (!devinfo->idxbuf)
+++			devinfo->idxbuf = dma_alloc_coherent(&devinfo->pdev->dev, bufsz,
+++							     &devinfo->idxbuf_dmahandle,
+++							     GFP_KERNEL);
++ 		if (!devinfo->idxbuf)
++ 			devinfo->dma_idx_sz = 0;
++ 	}
++@@ -1564,6 +1653,7 @@ static int brcmf_pcie_reset(struct device *dev)
++ 
++ 	brcmf_pcie_release_irq(devinfo);
++ 	brcmf_pcie_release_scratchbuffers(devinfo);
+++	brcmf_pcie_stop_for_runner(devinfo);
++ 	brcmf_pcie_release_ringbuffers(devinfo);
++ 	brcmf_pcie_reset_device(devinfo);
++ 
++@@ -2217,6 +2307,37 @@ static void brcmf_pcie_setup(struct device *dev, int ret,
++ 	bus->msgbuf->max_flowrings = devinfo->shared.max_flowrings;
++ 	bus->msgbuf->tx_llcsnap = devinfo->shared.flags &
++ 				  BRCMF_PCIE_SHARED_TX_LLCSNAP;
+++#if IS_ENABLED(CONFIG_BCM4908_RUNNER_DHD)
+++	/* After a firmware crash the provider may be gone or another one */
+++	bus->msgbuf->runner_dhd_ops = NULL;
+++	bus->msgbuf->runner_dhd_rx_on = false;
+++	if (devinfo->runner_dhd_ops && devinfo->runner_dhd_idxbuf &&
+++	    devinfo->runner_dhd_rings[BRCMF_H2D_MSGRING_RXPOST_SUBMIT] &&
+++	    devinfo->runner_dhd_rings[BRCMF_D2H_MSGRING_TX_COMPLETE] &&
+++	    devinfo->runner_dhd_rings[BRCMF_D2H_MSGRING_RX_COMPLETE]) {
+++		u32 sub_bytes = devinfo->shared.max_submissionrings * devinfo->dma_idx_sz;
+++		u32 cpl_bytes = devinfo->shared.max_completionrings * devinfo->dma_idx_sz;
+++		struct bcm4908_runner_dhd_rx_cfg *rcfg = &bus->msgbuf->runner_dhd_rx;
+++		bus->msgbuf->runner_dhd_ops = devinfo->runner_dhd_ops;
+++		rcfg->radio_idx = devinfo->runner_dhd_radio_idx;
+++		rcfg->dongle_wakeup_reg = (u32)pci_resource_start(devinfo->pdev, 0) +
+++					  devinfo->reginfo->h2d_mailbox_0;
+++		rcfg->r2d_wr_arr_phys = (u32)devinfo->idxbuf_dmahandle;
+++		rcfg->r2d_rd_arr_phys = rcfg->r2d_wr_arr_phys + sub_bytes;
+++		rcfg->d2r_wr_arr_phys = rcfg->r2d_rd_arr_phys + sub_bytes;
+++		rcfg->d2r_rd_arr_phys = rcfg->d2r_wr_arr_phys + cpl_bytes;
+++		rcfg->r2d_wr_arr_virt = devinfo->idxbuf;
+++		rcfg->r2d_rd_arr_virt = (u8 *)devinfo->idxbuf + sub_bytes;
+++		rcfg->rx_post_virt = devinfo->shared.commonrings[BRCMF_H2D_MSGRING_RXPOST_SUBMIT]->commonring.buf_addr;
+++		rcfg->rx_post_phys = (u32)devinfo->shared.commonrings[BRCMF_H2D_MSGRING_RXPOST_SUBMIT]->dma_handle;
+++		rcfg->rx_cpl_phys = (u32)devinfo->shared.commonrings[BRCMF_D2H_MSGRING_RX_COMPLETE]->dma_handle;
+++		rcfg->tx_cpl_phys = (u32)devinfo->shared.commonrings[BRCMF_D2H_MSGRING_TX_COMPLETE]->dma_handle;
+++		rcfg->rx_post_items = devinfo->shared.commonrings[BRCMF_H2D_MSGRING_RXPOST_SUBMIT]->commonring.depth;
+++		rcfg->rx_cpl_items = devinfo->shared.commonrings[BRCMF_D2H_MSGRING_RX_COMPLETE]->commonring.depth;
+++		rcfg->tx_cpl_items = devinfo->shared.commonrings[BRCMF_D2H_MSGRING_TX_COMPLETE]->commonring.depth;
+++		rcfg->add_llcsnap = bus->msgbuf->tx_llcsnap;
+++	}
+++#endif
++ 
++ 	init_waitqueue_head(&devinfo->mbdata_resp_wait);
++ 
++@@ -2617,6 +2738,7 @@ brcmf_pcie_remove(struct pci_dev *pdev)
++ 
++ 	brcmf_pcie_release_irq(devinfo);
++ 	brcmf_pcie_release_scratchbuffers(devinfo);
+++	brcmf_pcie_stop_for_runner(devinfo);
++ 	brcmf_pcie_release_ringbuffers(devinfo);
++ 	brcmf_pcie_reset_device(devinfo);
++ 	brcmf_pcie_release_resource(devinfo);

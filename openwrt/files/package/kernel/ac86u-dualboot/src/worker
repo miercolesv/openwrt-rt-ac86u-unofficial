@@ -1,0 +1,296 @@
+#!/bin/sh
+# Shared CLI and rpcd worker. The caller takes the lock before any change.
+#
+# The bootloader knows the two halves of the flash only by the number in the name of the file cferam.NNN
+# in each of them, and by one saved choice: 0 starts the newer number, 1 the older one. So which choice
+# means A and which B follows from the numbers that are there. "setup" fills the half that is not running.
+set -eu
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+base=/usr/lib/ac86u-boot
+lock=/tmp/ac86u_sel
+fs=$lock/fs
+action=$1
+image=${2-}
+confirm=${3-}
+module=$base/ac86u_sel.ko
+builtin=0
+if [ -f /rom/usr/lib/ac86u-boot/native ]; then
+    builtin=1
+    module=/rom/lib/modules/$(uname -r)/ac86u_sel.ko
+fi
+phase=geometry
+loaded=0
+ok=0
+finish() {
+    trap - EXIT HUP INT TERM
+    set +e
+    if grep -q " $fs " /proc/mounts; then umount "$fs" || ok=0; fi
+    if [ "$loaded" = 1 ]; then rmmod ac86u_sel || ok=0; fi
+    if grep -q ac86usel /proc/mtd || [ -d /sys/module/ac86u_sel ]; then ok=0; fi
+    if [ "$ok" != 1 ]; then
+        echo "$phase" > /tmp/ac86u-boot.failed
+        logger -t ac86u-boot "Stopped during $phase. Check mounts, module and selector before reboot."
+        mv "$lock/log" /tmp/ac86u-boot.log
+    else
+        rm -f "${lock:?}/log"
+    fi
+    rm -f "${lock:?}/snapshot"
+    rmdir "$fs" 2>/dev/null
+    rmdir "$lock" 2>/dev/null
+    if [ "$ok" = 1 ] && [ "$phase" = reboot ]; then
+        sleep 3
+        /sbin/reboot || { echo reboot > /tmp/ac86u-boot.failed; rm -f /tmp/ac86u-boot.reboot; }
+    fi
+    test "$ok" = 1
+}
+case "$action" in
+ status|list|summary|verify) ;;
+ setup)
+    test -d "$lock"
+    trap 'rmdir "$lock" 2>/dev/null || :' EXIT ;;
+ prepareA|prepareB|cancelA|cancelB|rebootA|rebootB)
+    test -d "$lock"
+    trap finish EXIT
+    trap 'exit 1' INT TERM
+    mkdir "$fs" ;;
+ *) exit 1 ;;
+esac
+stop() { echo "$*" >&2; exit 1; }
+attr() { cat "/sys/class/mtd/mtd$1/$2"; }
+number() { # partition name -> its number, if there is exactly one
+    n=$(sed -n "s/^mtd\([0-9]*\): .* \"$1\"\$/\1/p" /proc/mtd)
+    case "$n" in ''|*[!0-9]*) return 1 ;; esac
+    echo "$n"
+}
+part() { # number, name, offset, size
+    dir=/sys/class/mtd/mtd$1
+    test "$(cat "$dir/name")" = "$2"
+    test "$(cat "$dir/offset")" = "$3"
+    test "$(cat "$dir/size")" = "$4"
+    test "$(cat "$dir/erasesize")" = 131072
+    test "$(cat "$dir/writesize")" = 2048
+}
+digest() {
+    line=$(sha256sum "$1") || return 1
+    echo "${line%% *}"
+}
+newer() { # is the first number the newer one for the bootloader?
+    case "$1$2" in 000999) return 0 ;; 999000) return 1 ;; esac
+    test "1$1" -gt "1$2"
+}
+read_state() {
+    pair=$("$base/state" < "/dev/mtd${data}ro") || return 1
+    choice=${pair% *}
+    version=${pair#* }
+    case "$choice" in 0|1) ;; *) return 1 ;; esac
+    case "$version" in ''|*[!0-9]*) return 1 ;; esac
+    # With one installation the choice does not matter
+    if [ "$own" = any ] || [ "$own" = "$choice" ]; then pref=$current; else pref=$other; fi
+}
+visible() {
+    (cd "$fs"; set -- boot_state_*
+     test "$#" = 1
+     test "$1" = "boot_state_$expected"
+     test -f "$1"
+     test ! -L "$1")
+}
+
+test "$(cat /tmp/sysinfo/board_name)" = asus,rt-ac86u || stop 'This is not an RT-AC86U.'
+odd='The flash does not look as expected.'
+firmware=$(number firmware) || stop "$odd"
+backup=$(number backup) || stop "$odd"
+storage=$(number storage) || stop "$odd"
+boot=$(number bootfs) || stop "$odd"
+ubi=$(number ubi) || stop "$odd"
+data=$(number data) || stop "$odd"
+slot=99614720
+case "$(attr "$firmware" offset)" in
+ 1048576) current=A; other=B; other_offset=100663296 ;;
+ 100663296) current=B; other=A; other_offset=1048576 ;;
+ *) stop "$odd" ;;
+esac
+part "$firmware" firmware "$(attr "$firmware" offset)" "$slot"
+part "$backup" backup "$other_offset" "$slot"
+if [ "$(attr "$ubi" size)" -le 33554432 ]; then
+    if [ "$action" = status ]; then
+        printf '{"state":"onedisk","current":"%s"}\n' "$current"
+        exit 0
+    fi
+    stop 'This router uses the one-disk layout, which takes the other half of the flash too. Return to one slot first: one-disk undo --check'
+fi
+# The bootloader's rescue mode leaves 1 MiB more in front of the system than an update does
+size=$(attr "$boot" size)
+test "$size" -ge 8388608
+test "$size" -le 10485760
+part "$boot" bootfs 0 "$size"
+part "$ubi" ubi "$size" "$((slot - size))"
+part "$storage" storage 8388608 91226112
+part "$data" data 258998272 8388608
+test "$(attr "$data" bad_blocks)" = 0
+test "$(attr "$data" flags)" = 0x0
+set -- /sys/class/ubi/ubi*/mtd_num
+test "$#" = 1 || stop 'Another part of the flash is in use as a disk.'
+test "$1" = /sys/class/ubi/ubi0/mtd_num
+test "$(cat "$1")" = "$ubi"
+grep -q '^/dev/ubi0_[0-9]* /overlay ubifs rw,' /proc/mounts || stop 'The settings are not on the flash of this installation.'
+if grep -Eq "mtd(block)?$data(ro)? |mtd:data | /data | jffs2 " /proc/mounts; then exit 1; fi
+test ! -d /sys/module/ac86u_sel
+if grep -q ac86usel /proc/mtd; then exit 1; fi
+
+phase=selector
+holds=openwrt
+if [ "$builtin" = 1 ]; then
+    found=$("$base/state" boot < "/dev/mtd${boot}ro")
+    running=${found% *}
+    test "$running" != none
+    found=$("$base/state" boot < "/dev/mtd${backup}ro")
+    standby=${found% *}
+    holds=${found#* }
+    if [ "$holds" = openwrt ] && ! "$base/state" root "/dev/mtd${storage}ro"; then holds=damaged; fi
+elif [ "$current" = A ]; then running=016; standby=017
+else running=017; standby=016; fi
+if [ "$standby" = none ]; then own=any
+elif [ "$running" = "$standby" ]; then stop 'Both halves of the flash have the same number.'
+elif newer "$running" "$standby"; then own=0
+else own=1; fi
+read_state || stop 'The saved choice of the bootloader could not be read.'
+
+if [ "$action" = setup ]; then
+    . "$base/setup"
+    exit 0
+fi
+if [ "$holds" != openwrt ]; then
+    case "$action" in
+     status)
+        printf '{"state":"single","current":"%s","preferred":"%s","holds":"%s"}\n' "$current" "$pref" "$holds" ;;
+     summary)
+        case "$holds" in
+         empty) echo "Running $current. Slot $other is empty." ;;
+         damaged) echo "Running $current. The installation in slot $other is not complete." ;;
+         *) echo "Running $current. Slot $other holds something else, for example the ASUS firmware." ;;
+        esac
+        if [ "$pref" != "$current" ]; then echo "The next start uses slot $other."; fi
+        echo 'To put a second installation there: dualboot setup IMAGE' ;;
+     *) stop "There is no second installation in slot $other. See: dualboot status" ;;
+    esac
+    exit 0
+fi
+case "$action" in
+ summary)
+    printf 'Running %s   Next %s   Selector version %s\n' "$current" "$pref" "$version"
+    exit 0 ;;
+ list)
+    printf '%-6s %-10s %-10s %s\n' SLOT RUNNING NEXT OFFSET
+    for letter in A B; do
+        running=no; next=no; offset=1
+        if [ "$current" = "$letter" ]; then running=yes; fi
+        if [ "$pref" = "$letter" ]; then next=yes; fi
+        if [ "$letter" = B ]; then offset=96; fi
+        printf '%-6s %-10s %-10s %s MiB\n' "$letter" "$running" "$next" "$offset"
+    done
+    exit 0 ;;
+esac
+if [ "$action" = status ]; then
+    if [ "$pref" != "$current" ]; then
+        test -f /tmp/ac86u-boot.ready
+        test "$(cat /tmp/ac86u-boot.ready)" = "$pref $version $(digest "/dev/mtd${data}ro")"
+    fi
+    if [ "$current" = A ]; then a=$running; b=$standby; else a=$standby; b=$running; fi
+    printf '{"state":"ready","current":"%s","preferred":"%s","version":%s,"numbers":{"A":"%s","B":"%s"}}\n' \
+        "$current" "$pref" "$version" "$a" "$b"
+    exit 0
+fi
+case "$action" in
+ verify) target=$other ;;
+ cancel*) target=${action#cancel} ;;
+ prepare*) target=${action#prepare} ;;
+ reboot*) target=${action#reboot} ;;
+esac
+case "$action" in
+ cancel*)
+    test "$target" = "$current"
+    test "$pref" = "$other"
+    test "$(cat /tmp/ac86u-boot.ready)" = "$pref $version $(digest "/dev/mtd${data}ro")" ;;
+ *) test "$target" = "$other" ;;
+esac
+phase=validation
+if [ "$builtin" = 1 ]; then
+    # The other half was checked above: all files of its boot area and all blocks of its system.
+    test -s "$module"
+    "$base/state" root "/dev/mtd${ubi}ro"
+else
+    # The Image 62 overlay installer knows exact per-device hashes.
+    test "$(uname -r)" = 6.18.68
+    test "$(digest "$module")" = "$(cat "$base/module.sha")"
+    test "$(digest "/dev/mtd${boot}ro")" = "$(cat "$base/$current.sha")"
+    sum=$(dd if="/dev/mtd${backup}ro" bs=131072 count=64 2>/dev/null | sha256sum)
+    test "${sum%% *}" = "$(cat "$base/$other.sha")"
+    test "$(digest /dev/mtd0ro)" = "$(cat "$base/loader.sha")"
+fi
+if [ "$action" = verify ]; then
+    printf 'Verified RT-AC86U layout, both installations and selector. Running %s, next %s, version %s.\n' "$current" "$pref" "$version"
+    exit 0
+fi
+case "$action" in
+ reboot*)
+    test "$pref" = "$target"
+    test "$(cat /tmp/ac86u-boot.ready)" = "$target $version $(digest "/dev/mtd${data}ro")"
+    phase=reboot
+    touch /tmp/ac86u-boot.reboot
+    sync
+    ok=1
+    exit 0 ;;
+esac
+test "$pref" != "$target"
+rm -f /tmp/ac86u-boot.ready
+oldver=$version
+old=$choice
+new=$((1 - old))
+phase=snapshot
+dd if="/dev/mtd${data}ro" of="$lock/snapshot" bs=131072 count=64
+test "$(wc -c < "$lock/snapshot")" -eq 8388608
+before=$(digest "$lock/snapshot")
+test "$before" = "$(digest "/dev/mtd${data}ro")"
+mv "$lock/snapshot" /tmp/ac86u-boot.before
+phase=alias
+insmod "$module" select_mode=1
+loaded=1
+n=$(number ac86usel)
+part "$n" ac86usel 258998272 8388608
+test "$(attr "$n" bad_blocks)" = 0
+flags=$(attr "$n" flags)
+test "$((flags & 1024))" = 1024
+for t in 1 2 3; do test -c "/dev/mtd${n}ro" && break; sleep 1; done
+test "$(digest "/dev/mtd${n}ro")" = "$before"
+phase=preflight
+mount -t jffs2 -o ro,noatime mtd:ac86usel "$fs"
+grep -q " $fs jffs2 ro," /proc/mounts
+expected=$old
+visible
+umount "$fs"
+test "$(digest "/dev/mtd${data}ro")" = "$before"
+phase=rename
+mount -t jffs2 -o rw,noatime mtd:ac86usel "$fs"
+visible
+mv "$fs/boot_state_$old" "$fs/boot_state_$new"
+sync
+umount "$fs"
+phase=readback
+mount -t jffs2 -o ro,noatime mtd:ac86usel "$fs"
+expected=$new
+visible
+umount "$fs"
+rmmod ac86u_sel
+loaded=0
+test ! -d /sys/module/ac86u_sel
+if grep -q ac86usel /proc/mtd; then exit 1; fi
+read_state
+test "$pref" = "$target"
+test "$version" -gt "$oldver"
+after=$(digest "/dev/mtd${data}ro")
+if [ "$target" != "$current" ]; then
+    echo "$target $version $after" > /tmp/ac86u-boot.ready
+fi
+logger -t ac86u-boot "Verified $target at version $version. Running $current."
+ok=1

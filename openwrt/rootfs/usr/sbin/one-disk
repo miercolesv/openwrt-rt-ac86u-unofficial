@@ -3,6 +3,8 @@
 #
 #   one-disk                 what it looks like now
 #   one-disk setup IMAGE     install IMAGE and switch to one disk. Settings are kept, as in an update
+#   one-disk undo --check    can it go back to the plain layout? Changes nothing
+#   one-disk undo --confirm  go back. Keeps the settings only, not packages. Restarts twice
 #
 # From then on updates, "keep settings" and factory reset work as usual. Joined are the rest of the
 # firmware slot in use, the other slot without its first 8 MiB (a spare copy of the rescue mode),
@@ -40,5 +42,9 @@ setup() { # image
 case "$1" in
 "") show ;;
 setup) setup "$2" ;;
-*) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+undo)
+	[ "$#" -le 2 ] || exit 1
+	. /lib/upgrade/one-disk-undo.sh
+	od_request "$2" ;;
+*) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

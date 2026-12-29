@@ -1,0 +1,97 @@
+# The worker reads this for "dualboot setup IMAGE": put a second installation into the half of the flash
+# that is not running. Everything that can go wrong is tried in memory before the first write, and the
+# running half is not written at all. Order of the writes:
+#
+#   1. clear the other boot area   from here on the bootloader finds one installation, the running one
+#   2. write the system
+#   3. write the boot area         its number is chosen so that the running installation stays the one
+#                                  that starts, whatever the saved choice says now
+#
+# So the power can fail at any time. The other half is then not complete, "dualboot status" says so, and
+# the switch refuses it until setup has run again.
+work=$lock/setup
+clean() {
+    trap - EXIT HUP INT TERM PIPE
+    rm -f "${work:?}/root" "${work:?}/image" "${work:?}/files" "${work:?}/empty" "${work:?}/boot" "${lock:?}/log"
+    rmdir "$work" "$lock" 2>/dev/null || :
+}
+trap clean EXIT
+trap 'exit 1' HUP INT TERM
+say() { echo "$*" 2>/dev/null || :; }
+
+[ "$builtin" = 1 ] || stop 'This needs the dual boot that is part of the image.'
+[ -f "$image" ] && [ -r "$image" ] || stop "Image not found: $image"
+case "$confirm" in ''|--confirm) ;; *) stop 'Use: dualboot setup IMAGE [--confirm]' ;; esac
+[ "$pref" = "$current" ] || stop "The next start uses slot $other, so it cannot be replaced now. To keep slot $current: dualboot next $current"
+[ "$(attr "$backup" bad_blocks)" = "$(attr "$storage" bad_blocks)" ] || stop "Slot $other has a bad block where the bootloader reads. Nothing was changed."
+
+bytes=$(wc -c < "$image")
+free=$(df -k /tmp | awk 'NR == 2 { print $4 }')
+[ "$free" -gt "$((bytes / 1024 * 2 + 20480))" ] || stop 'Not enough free memory in /tmp. Restart the router and try again.'
+sysupgrade -T "$image" >/dev/null 2>&1 || stop 'This is not an image for this router, or it is damaged.'
+mkdir "$work"
+next=$("$base/state" other "$running" "$choice")
+unreadable='The image could not be read. Nothing was changed.'
+bcm4908img extract -i "$image" -t rootfs > "$work/root" 2>/dev/null || stop "$unreadable"
+cp "$image" "$work/image"
+bcm4908img bootfs -i "$work/image" mv cferam.000 "cferam.$next" >/dev/null || stop "$unreadable"
+bcm4908img extract -i "$work/image" -t bootfs > "$work/files" 2>/dev/null || stop "$unreadable"
+rm -f "${work:?}/image"
+head -c 8388608 /dev/zero | tr '\0' '\377' > "$work/empty"
+left=$((8388608 - $(wc -c < "$work/files")))
+[ "$left" -ge 0 ] || stop 'The boot area of this image is too large. Nothing was changed.'
+{ cat "$work/files"; head -c "$left" "$work/empty"; } > "$work/boot"
+[ "$(wc -c < "$work/boot")" -eq 8388608 ]
+# An older image could not switch back from there. In its device tree, the byte before can be anything
+tr '\0' '\n' < "$work/files" | grep 'rt-ac86u-dual-boot$' >/dev/null ||
+    stop 'This image is too old for the second installation: from there you could not switch back. Nothing was changed.'
+[ "$("$base/state" boot < "$work/boot")" = "$next openwrt" ] || stop "$unreadable"
+"$base/state" root "$work/root" || stop "$unreadable"
+[ "$(wc -c < "$work/root")" -le 83886080 ] || stop 'The system in this image is too large. Nothing was changed.'
+rm -f "${work:?}/files"
+
+case "$holds" in
+ openwrt) what="the installation in slot $other, with its settings" ;;
+ empty) what="nothing, slot $other is empty" ;;
+ damaged) what="an installation in slot $other that is not complete" ;;
+ *) what="what is in slot $other, for example the ASUS firmware" ;;
+esac
+say "Running: slot $current. It is not changed and stays the one that starts."
+say "Erased:  $what."
+if [ "$confirm" != --confirm ]; then
+    say 'The image is fine. Nothing was changed yet. To go on, add --confirm to the command.'
+    exit 0
+fi
+
+fits() { # is the boot area of the other half what is in this file?
+    sum=$(dd if="/dev/mtd${backup}ro" bs=131072 count=64 2>/dev/null | sha256sum)
+    test "${sum%% *}" = "$(digest "$1")"
+}
+write() {
+    mtd write "$work/empty" backup && fits "$work/empty" || return 1
+    say 'Writing the system...'
+    ubiformat "/dev/mtd$storage" -y -q -f "$work/root" || return 1
+    "$base/state" same "$work/root" "/dev/mtd${storage}ro" || return 1
+    "$base/state" root "/dev/mtd${storage}ro" || return 1
+    say 'Writing the boot files...'
+    mtd write "$work/boot" backup && fits "$work/boot" || return 1
+}
+# A closed terminal or Ctrl-C must not stop it half way
+trap '' HUP INT TERM PIPE
+before="$(digest "/dev/mtd${boot}ro") $(digest "/dev/mtd${data}ro")"
+say 'Do not cut the power...'
+exec 3>&2 2>"$lock/log"
+if ! write; then
+    cp "$lock/log" /tmp/ac86u-setup.log
+    # Do not leave something the bootloader would take for an installation
+    mtd write "$work/empty" backup || :
+    logger -t ac86u-boot "Setup of slot $other failed."
+    exec 2>&3
+    stop "Writing slot $other failed, see /tmp/ac86u-setup.log. Slot $current was not changed and still starts. You can run the command again."
+fi
+exec 2>&3
+[ "$before" = "$(digest "/dev/mtd${boot}ro") $(digest "/dev/mtd${data}ro")" ] ||
+    stop 'Something else changed the flash meanwhile. Check "dualboot verify" before you restart.'
+logger -t ac86u-boot "Slot $other has a new installation, number $next."
+say "Slot $other holds the second installation now, with default settings: 192.168.1.1, no password, Wi-Fi off."
+say "The router still starts slot $current. To start the new one: dualboot next $other, then reboot."

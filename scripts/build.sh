@@ -6,6 +6,8 @@
 #   scripts/build.sh -k            recompile only kernel and Wi-Fi driver, then make the image
 #   scripts/build.sh -f FILE       use this copy of ASUS' firmware 3.0.0.4.386_52334 (.zip or .w)
 #                                  instead of downloading it
+#   scripts/build.sh -i IMAGE      take the closed files for 160 MHz and hardware NAT from this image of
+#                                  the port instead of downloading one
 #
 # The first run installs what the build needs, gets OpenWrt and builds everything: 30 GB and one to three
 # hours. Later runs copy over only what changed here, so OpenWrt rebuilds only what depends on it.
@@ -22,18 +24,21 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PORT="$REPO/openwrt"
 VERSION="$(cat "$REPO/VERSION")"
 CFERAM="package/kernel/bcm63xx-cfe/files/asus,rt-ac86u/cferam.000"
+RUNNER="package/kernel/ac86u-runner-nat/firmware"
 BUILD_DIR="$HOME/openwrt-rt-ac86u"
 JOBS="$(($(nproc) + 1))"
 QUICK=0
 ASUS=""
+IMAGE=""
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
-while getopts "d:j:f:kh" opt; do
+while getopts "d:j:f:i:kh" opt; do
 	case "$opt" in
 	d) BUILD_DIR="$OPTARG" ;;
 	j) JOBS="$OPTARG" ;;
 	f) ASUS="$(realpath "$OPTARG")" ;;
+	i) IMAGE="$(realpath "$OPTARG")" ;;
 	k) QUICK=1 ;;
 	h) usage 0 ;;
 	*) usage 1 ;;
@@ -86,7 +91,7 @@ if [ ! -d "$BUILD_DIR/.git" ]; then
 	sudo DEBIAN_FRONTEND=noninteractive apt-get install -y $multilib \
 		build-essential clang flex bison g++ gawk gettext git libncurses-dev \
 		libelf-dev libssl-dev python3-dev python3-setuptools python3-pyelftools \
-		rsync swig unzip zlib1g-dev file wget zstd bc device-tree-compiler
+		rsync swig unzip zlib1g-dev file wget zstd bc device-tree-compiler squashfs-tools
 
 	log "Getting OpenWrt into $BUILD_DIR"
 	# The history without old file contents: a small download, and OpenWrt still gets its revision number
@@ -106,6 +111,10 @@ if [ ! -f .cferam.000 ] || [ -n "$ASUS" ]; then
 	log "ASUS' part of the bootloader"
 	"$REPO/scripts/get-cferam.py" .cferam.000 ${ASUS:+"$ASUS"}
 fi
+log "Closed files for 160 MHz and hardware NAT"
+# A build folder from before these were needed
+command -v unsquashfs >/dev/null || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y squashfs-tools
+"$REPO/scripts/get-firmware.py" .closed ${IMAGE:+"$IMAGE"}
 
 patches=("$PORT"/patches/*.patch)
 log "Applying ${#patches[@]} patches"
@@ -123,8 +132,11 @@ done
 cp -a "$PORT/files/." "$tmp/wt/"
 mkdir -p "$tmp/wt/$(dirname "$CFERAM")"
 cp .cferam.000 "$tmp/wt/$CFERAM"
+mkdir -p "$tmp/wt/$RUNNER"
+cp .closed/ac86u-runner/* "$tmp/wt/$RUNNER/"
 {
 	echo "$CFERAM"
+	(cd .closed/ac86u-runner && printf "$RUNNER/%s\n" *)
 	(cd "$PORT/files" && find . -type f | sed 's#^\./##')
 	grep -h '^diff --git a/' "${patches[@]}" | sed 's#^diff --git a/\(.*\) b/.*#\1#'
 } | sort -u >"$tmp/files"
@@ -145,6 +157,9 @@ cp "$tmp/files" .port-files
 # Files that go into the router's system as they are
 cp -a "$PORT/rootfs" "$tmp/rootfs"
 echo "$VERSION" >"$tmp/rootfs/etc/port-version"
+# 5 GHz has radio firmware of its own. It needs patch 0058, verify-image.py checks for it
+mkdir -p "$tmp/rootfs/lib/firmware/brcm"
+cp .closed/brcm/* "$tmp/rootfs/lib/firmware/brcm/"
 rsync -rlpci --delete "$tmp/rootfs/" "$BUILD_DIR/files/" >"$tmp/copied" || die "copying the router's files failed"
 grep '^>' "$tmp/copied" || true
 

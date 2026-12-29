@@ -1,0 +1,27 @@
+#!/bin/sh
+# rpcd exec plugin. Only literal methods are accepted. No user-supplied paths.
+set -eu
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+base=/usr/lib/ac86u-boot
+case "${1-}" in
+ list) echo '{"status":{},"prepareA":{},"prepareB":{},"rebootA":{},"rebootB":{}}'; exit 0 ;;
+ call) : ;;
+ *) exit 1 ;;
+esac
+case "${2-}" in
+ status)
+    if [ -d /tmp/ac86u_sel ]; then echo '{"state":"busy"}'
+    elif [ -f /tmp/ac86u-boot.failed ]; then echo '{"state":"failed"}'
+    elif [ -f /tmp/ac86u-boot.reboot ]; then echo '{"state":"rebooting"}'
+    else "$base/worker" status 2>/dev/null || echo '{"state":"blocked"}'; fi ;;
+ prepareA|prepareB|rebootA|rebootB)
+    if [ -e /tmp/ac86u-boot.failed ] || [ -e /tmp/ac86u-boot.reboot ] || ! mkdir /tmp/ac86u_sel 2>/dev/null; then
+        echo '{"accepted":false}'
+        exit 0
+    fi
+    # Finish independently of the HTTP session and rpcd request timeout.
+    ( trap '' HUP; exec "$base/worker" "$2" ) </dev/null >/tmp/ac86u_sel/log 2>&1 &
+    echo '{"accepted":true}' ;;
+ *) exit 1 ;;
+esac

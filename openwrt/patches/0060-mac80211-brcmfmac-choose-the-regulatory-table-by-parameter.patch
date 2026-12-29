@@ -1,0 +1,142 @@
+From: openwrt-rt-ac86u <builder@localhost>
+Subject: [PATCH] mac80211: brcmfmac: choose the regulatory table by parameter
+
+Add patch 905. This unit's table E0/962 has no 160 MHz in any firmware
+seen; E0/946 of the GT-AC2900 has. The table is set by way of another
+country, because that firmware keeps its old channel list if the letters
+stay the same.
+
+---
+diff --git a/package/kernel/mac80211/patches/brcm/905-wifi-brcmfmac-choose-the-regulatory-table-by-parameter.patch b/package/kernel/mac80211/patches/brcm/905-wifi-brcmfmac-choose-the-regulatory-table-by-parameter.patch
+new file mode 100644
+index 0000000..429f419
+--- /dev/null
++++ b/package/kernel/mac80211/patches/brcm/905-wifi-brcmfmac-choose-the-regulatory-table-by-parameter.patch
+@@ -0,0 +1,127 @@
++From: openwrt-rt-ac86u <builder@localhost>
++Subject: [PATCH] wifi: brcmfmac: choose the regulatory table by parameter
++
++Firmware takes its regulatory table from ccode and regrev in the board's
++NVRAM. That table may not allow a width that another one for the same
++region does. Add the parameter regtable, a list by PCI domain with "-"
++for no change, and set the table before the channels are read:
++
++  regtable=-,E0/946
++
++NVRAM stays as it is. Firmware without the table refuses it and keeps
++the one it runs.
++
++Firmware 10.10.122.20 builds its channel list again only if the country
++letters change. E0/962 and E0/946 are both "DE", so the table is set by
++way of another country.
++
++---
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.c
++@@ -8,6 +8,7 @@
++ #include <linux/netdevice.h>
++ #include <linux/module.h>
++ #include <linux/firmware.h>
+++#include <linux/pci.h>
++ #include <brcmu_wifi.h>
++ #include <brcmu_utils.h>
++ #include "core.h"
++@@ -69,6 +70,10 @@ static int brcmf_iapp_enable;
++ module_param_named(iapp, brcmf_iapp_enable, int, 0);
++ MODULE_PARM_DESC(iapp, "Enable partial support for the obsoleted Inter-Access Point Protocol");
++ 
+++static char *brcmf_regtable[4];
+++module_param_array_named(regtable, brcmf_regtable, charp, NULL, 0644);
+++MODULE_PARM_DESC(regtable, "Regulatory table CCODE/REVISION per PCI domain instead of the one in NVRAM, e.g. \"-,E0/946\"");
+++
++ #ifdef DEBUG
++ /* always succeed brcmf_bus_started() */
++ static int brcmf_ignore_probe_fail;
++@@ -264,6 +269,37 @@ static int brcmf_c_process_cal_blob(struct brcmf_if *ifp)
++ 	return err;
++ }
++ 
+++static int brcmf_c_set_country(struct brcmf_if *ifp, const char *ccode, u16 rev)
+++{
+++	struct brcmf_fil_country_le country = {};
+++
+++	memcpy(country.country_abbrev, ccode, 2);
+++	memcpy(country.ccode, ccode, 2);
+++	country.rev = cpu_to_le32(rev);
+++	return brcmf_fil_iovar_data_set(ifp, "country", &country,
+++					sizeof(country));
+++}
+++
+++/* Firmware refuses a table it lacks and keeps the one it runs. Firmware
+++ * 10.10.122.20 also keeps the channels of the old table if the new one has the
+++ * same country letters (E0/962 and E0/946 are both "DE"), although it reports
+++ * the new one. So go through another country, once the table is known to exist.
+++ */
+++static int brcmf_c_set_regtable(struct brcmf_if *ifp, const char *table)
+++{
+++	u16 rev;
+++	int err;
+++
+++	if (!table[1] || table[2] != '/' || kstrtou16(table + 3, 10, &rev))
+++		return -EINVAL;
+++	err = brcmf_c_set_country(ifp, table, rev);
+++	if (err)
+++		return err;
+++	if (brcmf_c_set_country(ifp, "US", 0))
+++		return 0;
+++	return brcmf_c_set_country(ifp, table, rev);
+++}
+++
++ int brcmf_c_preinit_dcmds(struct brcmf_if *ifp)
++ {
++ 	struct brcmf_pub *drvr = ifp->drvr;
++@@ -407,6 +443,14 @@ int brcmf_c_preinit_dcmds(struct brcmf_if *ifp)
++ 		brcmf_dbg(INFO, "CLM version = %s\n", clmver);
++ 	}
++ 
+++	/* Before the channels are read */
+++	if (drvr->settings->regtable[0]) {
+++		err = brcmf_c_set_regtable(ifp, drvr->settings->regtable);
+++		if (err)
+++			bphy_err(drvr, "regulatory table %s refused, %d\n",
+++				 drvr->settings->regtable, err);
+++	}
+++
++ 	/* The firmware picks its regulatory table from ccode and regrev of the
++ 	 * board's NVRAM and falls back to a worldwide one if it has no such
++ 	 * entry, without telling. Name the one it runs.
++@@ -581,6 +625,16 @@ struct brcmf_mp_device *brcmf_get_module_param(struct device *dev,
++ 	settings->fcmode = brcmf_fcmode;
++ 	settings->roamoff = !!brcmf_roamoff;
++ 	settings->iapp = !!brcmf_iapp_enable;
+++	if (dev_is_pci(dev)) {
+++		int domain = pci_domain_nr(to_pci_dev(dev)->bus);
+++
+++		kernel_param_lock(THIS_MODULE);
+++		if (domain < ARRAY_SIZE(brcmf_regtable) &&
+++		    brcmf_regtable[domain] &&
+++		    !sysfs_streq(brcmf_regtable[domain], "-"))
+++			strscpy(settings->regtable, brcmf_regtable[domain]);
+++		kernel_param_unlock(THIS_MODULE);
+++	}
++ #ifdef DEBUG
++ 	settings->ignore_probe_fail = !!brcmf_ignore_probe_fail;
++ #endif
++--- a/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.h
+++++ b/drivers/net/wireless/broadcom/brcm80211/brcmfmac/common.h
++@@ -40,6 +40,7 @@ extern struct brcmf_mp_global_t brcmf_mp_global;
++  * @ignore_probe_fail: Ignore probe failure.
++  * @trivial_ccode_map: Assume firmware uses ISO3166 country codes with rev 0
++  * @country_codes: If available, pointer to struct for translating country codes
+++ * @regtable: Regulatory table to use instead of the one in NVRAM, or empty.
++  * @bus: Bus specific platform data. Only SDIO at the mmoment.
++  */
++ struct brcmf_mp_device {
++@@ -56,6 +57,7 @@ struct brcmf_mp_device {
++ 	const char	*antenna_sku;
++ 	const void	*cal_blob;
++ 	int		cal_size;
+++	char		regtable[12];
++ 	union {
++ 		struct brcmfmac_sdio_pd sdio;
++ 	} bus;

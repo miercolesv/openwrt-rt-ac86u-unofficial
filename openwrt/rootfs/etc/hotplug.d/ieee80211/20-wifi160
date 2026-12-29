@@ -1,0 +1,13 @@
+# On a new or reset router: 160 MHz on 5 GHz, in the settings that 10-wifi-detect has just made. The network stays off until someone sets it up.
+# 12 dBm because the limits of the table E0/946 were not measured. Settings with a country or a power were changed by hand: leave them alone.
+[ "$ACTION" = add ] && [ -e "${SYS:-}/lib/firmware/brcm/brcmfmac4366c-pcie.asus,rt-ac86u-pci1.bin" ] || exit 0
+[ "$(uci -q get wireless.radio1.band)" = 5g ] && [ "$(uci -q get wireless.radio1.htmode)" = VHT80 ] || exit 0
+[ -z "$(uci -q get wireless.radio1.country)$(uci -q get wireless.radio1.txpower)" ] || exit 0
+[ "$(uci -q get wireless.default_radio1.disabled)" = 1 ] || exit 0
+uci -q batch <<-X
+	set wireless.radio1.channel=36
+	set wireless.radio1.htmode=VHT160
+	set wireless.radio1.country=PT
+	set wireless.radio1.txpower=12
+	commit wireless
+X

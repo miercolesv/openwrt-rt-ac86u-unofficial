@@ -1,0 +1,8 @@
+{
+  "admin/system/ac86u-dualboot": {
+    "title": "Dual Boot",
+    "order": 87,
+    "action": { "type": "view", "path": "system/ac86u-dualboot" },
+    "depends": { "acl": [ "ac86u-dualboot" ] }
+  }
+}
