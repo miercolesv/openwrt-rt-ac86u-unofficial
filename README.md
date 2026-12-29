@@ -3,7 +3,6 @@
 This is OpenWrt for a router that OpenWrt itself does not support. You get a ready image, guides for every step, and
 the scripts and patches to build it yourself.
 
-> [!WARNING]
 > **This is a beta.** v0.9.3-beta.3 runs on one router, since 29 December 2026, installed as an update of v0.9.3-beta.2. A first install of
 > this image has not been tried, and there is no experience over weeks yet. Install it only if you can live without the router for a while.
 
