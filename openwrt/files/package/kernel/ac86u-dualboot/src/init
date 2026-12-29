@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# Automatic return of the second installation, see /usr/lib/ac86u-boot/trial. Early, so that a script
+# that hangs later in the start does not stop it.
+START=12
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /usr/lib/ac86u-boot/trial
+	procd_close_instance
+}
+
+# Only once per start: a later "restart" must not begin a new try
+reload_service() { :; }

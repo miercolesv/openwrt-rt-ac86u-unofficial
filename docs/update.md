@@ -54,7 +54,7 @@ With [two installations](dual-boot.md#updates), the update goes to the one that 
 
 ## Afterwards
 
-The released images up to v0.9.3-beta.3 do not have the `health` command. Look at the version under Status > Overview in LuCI instead. An image
+The released images up to v0.9.3-beta.4 do not have the `health` command. Look at the version under Status > Overview in LuCI instead. An image
 you [built yourself](build.md) has it:
 
 ```bash

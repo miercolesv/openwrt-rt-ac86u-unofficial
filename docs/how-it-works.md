@@ -91,11 +91,22 @@ What of this was tried, and where:
 The bootloader chooses between the two firmware slots, and `dualboot` only sets what it looks at:
 
 - Each slot has a file `cferam.NNN` with a number. A higher number is newer, and 000 is newer than 999.
-- The `data` partition holds a saved choice: start the newer one, or the older one. If only one slot has something that can start, it takes that.
+- The `data` partition holds a saved choice: start the newer one, the older one, or **the newer one once**. If only one slot has something that can start, it takes that.
 
-`dualboot next B` checks both installations first: every start file with its checksum, and every block of both systems. Then it changes the saved
-choice and reads it back. `data` also holds the calibration of the radios, so it is write-protected. A small kernel module opens it for the moment
+`dualboot next B` checks both installations first: every start file with its checksum, and every block of both systems. Then it saves
+"the newer one once" and reads it back. `data` also holds the calibration of the radios, so it is write-protected. A small kernel module opens it for the moment
 of the change and closes it again.
+
+**The way back** is made by the bootloader, not by the installation on trial. With "the newer one once" it first writes "the older one" and only then
+starts the newer one. So whatever happens to that one, the next start is the one from before. `/usr/lib/ac86u-boot/trial` runs in the started
+installation. After a minute without a problem it changes the choice so that this one stays, and after 10 minutes with one it restarts the router.
+
+There is no "the older one once". If the installation to be tried has the older number, `dualboot next` gives it a newer one. The number is in one
+block of its start files. It erases that block, saves the choice, and writes the block again. If the power fails in between, the bootloader finds only
+the running installation, and `dualboot next B` goes on from there.
+
+Two gaps remain. A freeze before the watchdog starts, in the first moments of the kernel, needs somebody who turns the router off and on. And if the
+power fails in the instant in which the bootloader writes its choice, the choice is lost.
 
 `dualboot setup IMAGE` works in this order:
 
@@ -290,6 +301,8 @@ Files in [openwrt/patches](../openwrt/patches). `brcmfmac` is the Wi-Fi driver, 
 
 - **0049** One disk, see above. Also write-protects the bootloader.
 - **0061** A mark in the device tree that says: this image can be a second installation.
+- **0062** Another mark: this installation can keep itself after a try.
+- **0063** The watchdog runs from the start of its driver on, not only once the system opens it.
 
 ### Hardware NAT
 
@@ -323,6 +336,7 @@ Files in [openwrt/rootfs](../openwrt/rootfs):
 | `/lib/preinit/82_wifi160` | Names the regulatory table for 5 GHz before the driver is loaded |
 | `/usr/sbin/cpucheck` | Does the CPU calculate correctly? |
 | `/etc/init.d/cpuclock` | Sets the clock and lowers it by 50 MHz after a wrong result, a crash or an early freeze. Does nothing at 1800 |
+| `/etc/init.d/ac86u-dualboot` | After a switch, keeps this installation if it runs well, or restarts |
 | `/etc/init.d/crashlog` | Moves crash records from flash to `/root/crash` and keeps the newest 10 |
 | `/etc/init.d/gro_off` | Turns off GRO, a receive feature that slows this router down |
 | `/etc/uci-defaults/90-flow-offloading` | Turns on flow offloading, a shortcut for routed connections, in hardware too |

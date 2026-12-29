@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 include $(INCLUDE_DIR)/kernel.mk
 
 PKG_NAME:=ac86u-dualboot
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 PKG_LICENSE:=GPL-2.0
 
 include $(INCLUDE_DIR)/package.mk
@@ -29,13 +29,15 @@ define Build/Compile
 endef
 
 define Package/ac86u-dualboot/install
-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/lib/ac86u-boot $(1)/usr/libexec/rpcd
+	$(INSTALL_DIR) $(1)/usr/sbin $(1)/usr/lib/ac86u-boot $(1)/usr/libexec/rpcd $(1)/etc/init.d
 	$(INSTALL_DIR) $(1)/usr/share/rpcd/acl.d $(1)/usr/share/luci/menu.d
 	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/system
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/dualboot $(1)/usr/sbin/dualboot
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/state $(1)/usr/lib/ac86u-boot/state
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/worker $(1)/usr/lib/ac86u-boot/worker
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/setup $(1)/usr/lib/ac86u-boot/setup
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/trial $(1)/usr/lib/ac86u-boot/trial
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/init $(1)/etc/init.d/ac86u-dualboot
 	echo any-numbers > $(1)/usr/lib/ac86u-boot/native
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/rpc $(1)/usr/libexec/rpcd/ac86u.boot
 	$(INSTALL_DATA) $(PKG_BUILD_DIR)/acl.json $(1)/usr/share/rpcd/acl.d/ac86u-dualboot.json

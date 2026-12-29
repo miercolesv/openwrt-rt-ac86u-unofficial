@@ -68,6 +68,7 @@ fits() { # is the boot area of the other half what is in this file?
     test "${sum%% *}" = "$(digest "$1")"
 }
 write() {
+    rm -f "$piece" "$piece.at" "$note"
     mtd write "$work/empty" backup && fits "$work/empty" || return 1
     say 'Writing the system...'
     ubiformat "/dev/mtd$storage" -y -q -f "$work/root" || return 1
@@ -94,4 +95,4 @@ exec 2>&3
     stop 'Something else changed the flash meanwhile. Check "dualboot verify" before you restart.'
 logger -t ac86u-boot "Slot $other has a new installation, number $next."
 say "Slot $other holds the second installation now, with default settings: 192.168.1.1, no password, Wi-Fi off."
-say "The router still starts slot $current. To start the new one: dualboot next $other, then reboot."
+say "The router still starts slot $current. To try the new one: dualboot next $other, then reboot."

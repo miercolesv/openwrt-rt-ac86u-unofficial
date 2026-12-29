@@ -1,0 +1,80 @@
+#!/bin/sh
+# Automatic return: started once at every start by /etc/init.d/ac86u-dualboot.
+#
+# After "dualboot next B" the bootloader starts B once and saves "the older one next" before it does. So if
+# this system crashes or hangs, the next start is the other installation again, without any help. This
+# script is for the two other cases: it makes this installation the default once it runs well, and it restarts
+# the router if it does not. In the installation that came back, it only leaves a note.
+#
+# "Runs well": the start is finished, the settings are on the flash, one network has an address, and somebody
+# could log in, all of it without a break for STEADY seconds. After LIMIT seconds it gives up.
+STEADY=60
+LIMIT=600
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+worker=/usr/lib/ac86u-boot/worker
+lock=/tmp/ac86u_sel
+note=/etc/ac86u-boot.try
+say() { logger -t ac86u-boot -p "daemon.$1" "$2"; }
+
+missing() { # prints what is not there yet
+    [ "$(readlink /overlay/.fs_state)" = 2 ] || { echo "the start is not finished"; return; }
+    grep -q '^/dev/ubi0_[0-9]* /overlay ubifs rw,' /proc/mounts || { echo "the settings are not on the flash"; return; }
+    networks=$(ubus call network.interface dump 2>/dev/null |
+        jsonfilter -e '@.interface[@.up=true && @.interface!="loopback"]["ipv4-address","ipv6-address"][*].address' 2>/dev/null)
+    [ -n "$networks" ] || { echo "no network has an address"; return; }
+    pidof dropbear >/dev/null || pidof sshd >/dev/null || pidof uhttpd >/dev/null || pidof nginx >/dev/null ||
+        echo "neither SSH nor the web interface runs"
+}
+uptime() { cut -d. -f1 /proc/uptime; }
+
+# A choice of the user can hold the lock, and early in the start something can be missing
+for n in 1 2 3 4 5 6; do
+    found=$("$worker" started 2>/dev/null) && break
+    found=
+    sleep 10
+done
+case "$found" in
+ returned*)
+    echo "${found#* }" > /tmp/ac86u-boot.returned
+    rm -f "$note"
+    say warn "Slot ${found#* } was tried and did not stay. This is the installation from before."
+    exit 0 ;;
+ forget) rm -f "$note"; exit 0 ;;
+ trial*|alone*) ;;
+ *) exit 0 ;;        # the usual start, or one installation, or a layout without a second one
+esac
+say notice "This slot runs for a try. It stays if it runs well for $STEADY seconds."
+begin=$(uptime)
+good=
+while :; do
+    why=$(missing)
+    now=$(uptime)
+    if [ -n "$why" ]; then good=
+    elif [ -z "$good" ]; then good=$now
+    elif [ $((now - good)) -ge "$STEADY" ]; then
+        # The user can have chosen something else meanwhile
+        case "$("$worker" started 2>/dev/null)" in default|returned*|forget) exit 0 ;; esac
+        if [ -e /tmp/ac86u-boot.ready ]; then exit 0; fi
+        if [ ! -e /tmp/ac86u-boot.failed ] && mkdir "$lock" 2>/dev/null; then
+            if "$worker" keep </dev/null >"$lock/log" 2>&1; then
+                say notice "This slot runs well and stays."
+                exit 0
+            fi
+            say err "This slot runs well, but the choice could not be saved, see /tmp/ac86u-boot.log. At the next start the other one comes back."
+            exit 1
+        fi
+        why="the switch is busy or failed"
+    fi
+    if [ $((now - begin)) -ge "$LIMIT" ]; then break; fi
+    sleep 5
+done
+# Without a complete installation on the other side a restart would only lead back to here
+case "$("$worker" started 2>/dev/null)" in
+ trial*) ;;
+ *) say err "This slot does not run well ($why), but there is no complete other one. No restart."; exit 1 ;;
+esac
+say err "This slot does not run well ($why). Restarting, the other one comes back."
+sync
+reboot
+sleep 60
+reboot -f

@@ -49,7 +49,7 @@ Each command asks for the password you set in LuCI. Nothing is shown while you t
 **1.** Copy the image to the router, the same file as for the install:
 
 ```bash
-cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin root@192.168.1.1:/tmp/fw.bin
+cd ~/Downloads && scp -O openwrt-unofficial-rt-ac86u-v0.9.3-beta.4.bin root@192.168.1.1:/tmp/fw.bin
 ```
 
 **2.** Switch:
@@ -75,7 +75,7 @@ If it prints an error and no `Commencing upgrade`, nothing was erased. The messa
 If you have an SSH key on the router, one command does all of this and checks the result:
 
 ```bash
-cd ~/Downloads && bash update.sh openwrt-unofficial-rt-ac86u-v0.9.3-beta.3.bin --full-storage
+cd ~/Downloads && bash update.sh openwrt-unofficial-rt-ac86u-v0.9.3-beta.4.bin --full-storage
 ```
 
 It has been tested with a simulated router only.

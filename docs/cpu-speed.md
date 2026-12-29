@@ -3,7 +3,7 @@
 ASUS runs the CPU at 1800 MHz. You can set it higher.
 
 > [!IMPORTANT]
-> **The released images v0.9.3-beta.1 to beta.3 start with 1950 MHz**, on a router where no speed was set before. If you do not want that,
+> **The released images v0.9.3-beta.1 to beta.4 start with 1950 MHz**, on a router where no speed was set before. If you do not want that,
 > [turn it off](#turn-it-off). An image you [build yourself](build.md) starts with 1800.
 
 ## Is it worth it?

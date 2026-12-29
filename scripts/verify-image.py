@@ -38,17 +38,20 @@ REQUIRED = (
     "usr/lib/ac86u-boot/native",
     "usr/lib/ac86u-boot/setup",
     "usr/lib/ac86u-boot/state",
+    "usr/lib/ac86u-boot/trial",
     "usr/lib/ac86u-boot/worker",
     "usr/libexec/rpcd/ac86u.boot",
     "usr/sbin/dualboot",
     "usr/sbin/health",
     "usr/sbin/one-disk",
+    "usr/sbin/px5g",
     "usr/sbin/ubirename",
     "usr/sbin/ubiupdatevol",
     "usr/sbin/wpad",
     "etc/config/runner_nat",
     "etc/hotplug.d/ieee80211/20-wifi160",
     "etc/hotplug.d/net/60-wifi-offload",
+    "etc/init.d/ac86u-dualboot",
     "etc/init.d/cpuclock",
     "etc/init.d/crashlog",
     "etc/init.d/gro_off",
@@ -123,6 +126,8 @@ def main():
         check(b"rt-ac86u-one-disk\0" in raw, "one-disk mark for updates")
         # "dualboot setup" looks for this one the same way
         check(b"rt-ac86u-dual-boot\0" in raw, "mark for a second installation")
+        # and "dualboot next" for this one, to say whether an installation can keep itself after a try
+        check(b"rt-ac86u-dual-boot-keeps\0" in raw, "mark for a try")
         if "94908.dtb" in files:
             check_device_tree(files["94908.dtb"], folder)
         if "vmlinux.lz" in files:

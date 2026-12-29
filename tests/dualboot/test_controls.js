@@ -26,10 +26,21 @@ async function test(current,write) {
         assert.match(text(one),/dualboot setup/);
         assert.match(text(one),new RegExp('erases slot '+target));
     }
+    const cut=app.render({state:'single',current,preferred:current,holds:'interrupted'});
+    assert.match(text(cut),new RegExp('dualboot next '+target));
+    assert.doesNotMatch(text(cut),/setup/);
+    const now={state:'ready',current,preferred:target,version:8224};
+    assert.match(text(app.render({...now,once:true})),/comes back by itself/);
+    assert.match(text(app.render({...now,once:true,older:true})),/cannot keep itself/);
+    assert.match(text(app.render({...now,preferred:current,returned:target})),new RegExp('Tried: slot '+target));
     assert.match(text(app.render({state:'onedisk',current})),/one-disk/);
     for(const state of ['blocked','failed','rebooting','onedisk'])assert.equal(buttons(app.render({state})).length,0);
     const root=app.render(await app.load());
     if(!write){assert.equal(buttons(root).length,0);return;}
+    const labels=n=>buttons(n).map(b=>b.children[0]);
+    assert.deepEqual(labels(root),['Try slot '+target]);
+    let trial=app.render({...now,trial:true});
+    assert.deepEqual(labels(trial),['Keep slot '+current,'Go back to slot '+target]);
     const click=(n,i=0)=>buttons(n)[i].attr.click({currentTarget:{}});
     click(root);click(modal);
     assert.deepEqual(calls,['status']);
@@ -41,5 +52,10 @@ async function test(current,write) {
     assert.equal(buttons(root)[0].children[0],'Reboot into slot '+target);
     click(root);click(modal,1);
     assert.equal(calls.at(-1),'reboot'+target);
+    click(trial);click(modal,1);
+    assert.equal(calls.at(-1),'keep');
+    trial=app.render({...now,trial:true});
+    click(trial,1);click(modal,1);
+    assert.equal(calls.at(-1),'prepare'+target);
 }
 Promise.all([test('A',true),test('B',true),test('B',false)]).then(()=>console.log('LuCI mocked actions and permissions passed'));

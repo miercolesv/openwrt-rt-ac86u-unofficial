@@ -3,21 +3,21 @@
 This is OpenWrt for a router that OpenWrt itself does not support. You get a ready image, guides for every step, and
 the scripts and patches to build it yourself.
 
-> **This is a beta.** v0.9.3-beta.3 runs on one router, since 29 December 2026, installed as an update of v0.9.3-beta.2. A first install of
+> **This is a beta.** v0.9.3-beta.4 runs on one router, since 29 December 2026, installed as an update. A first install of
 > this image has not been tried, and there is no experience over weeks yet. Install it only if you can live without the router for a while.
 
 It is not made or supported by OpenWrt or ASUS.
 
 ## What you get
 
-- Current OpenWrt with kernel 6.18 and its web interface, LuCI.
+- Current OpenWrt with kernel 6.18 and its web interface, LuCI, also over HTTPS.
 - **160 MHz Wi-Fi on 5 GHz.** A computer on the test router downloads at about 900 to 940 Mbit/s with it. The network ports, at 1 Gbit/s, allow no more.
 - **Hardware NAT** for cable and both radios: about 99 % of a speed test over 5 GHz went past the CPU, which stayed at 5 % or less.
 - WPA2 and WPA3 on both radios, on 5 GHz also at 160 MHz.
 - **63 MB for settings and packages.** The rest of the flash can become one of two things:
   - [the full storage](docs/full-storage.md): 163 MB instead of 63 (measured with an earlier build), or
   - [dual boot](docs/dual-boot.md): a second, separate installation with about 64 MB of its own, set up with one command. You switch in LuCI or with a
-    command.
+    command, and if the other one does not run well, the router goes back by itself.
 - WireGuard, traffic shaping (SQM) and USB drives, built in.
 - A faster CPU: 1950 MHz instead of 1800. [You can set it back](#before-you-install).
 
@@ -33,7 +33,7 @@ Downloads on the test router, computer on 5 GHz close to it, server at the WAN p
 |---|---|---|
 | 80 MHz, hardware NAT (earlier build) | 629 Mbit/s | 646 Mbit/s |
 | 160 MHz, hardware NAT, WPA2 (v0.9.3-beta.1) | 933 Mbit/s | 929 Mbit/s |
-| 160 MHz, hardware NAT, WPA3 (firmware of v0.9.3-beta.2 and beta.3) | 901 Mbit/s | 910 Mbit/s |
+| 160 MHz, hardware NAT, WPA3 (firmware of v0.9.3-beta.2 to beta.4) | 901 Mbit/s | 910 Mbit/s |
 
 Only devices that can use 160 MHz on 5 GHz gain from it. Many phones and computers stop at 80 MHz. Uploads at 160 MHz were not measured this way.
 
@@ -91,7 +91,7 @@ The files are on the [Releases page](../../releases). `update.sh` is in [tools](
 ## For the curious
 
 - [How it works](docs/how-it-works.md)
-- [Build the image yourself](docs/build.md). The code here is that of v0.9.3-beta.3, except for
+- [Build the image yourself](docs/build.md). The code here is that of v0.9.3-beta.4, except for
   [a few scripts](docs/build.md#your-image-and-the-released-one).
 - [Changes](CHANGELOG.md)
 
