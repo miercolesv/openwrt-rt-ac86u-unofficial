@@ -1,19 +1,9 @@
 name: Image
 
 # Builds the image and keeps it for 30 days: Actions > Image > the run > Artifacts.
-# Starts when something that goes into the image changes, or by hand.
+# Starts only by hand: Actions > Image > Run workflow.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - VERSION
-      - openwrt/**
-      - scripts/build.sh
-      - scripts/get-cferam.py
-      - scripts/image.py
-      - scripts/verify-image.py
-      - .github/workflows/image.yml
 
 permissions:
   contents: read
