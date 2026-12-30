@@ -113,6 +113,7 @@ The code here has the same kernel, Wi-Fi driver, hardware NAT, dual boot and pac
 are newer than in the release:
 
 - `health` and the version of this port in LuCI are only here.
+- The Dual Boot page is a table in the style of LuCI and shows the kernel of each installation.
 - The CPU starts at 1800 MHz instead of 1950, and the service that lowers the clock after an error works more cleanly.
 - SQM is set to the `wan` port. It is still off.
 - `one-disk setup` cannot be stopped with Ctrl-C while it starts the update.

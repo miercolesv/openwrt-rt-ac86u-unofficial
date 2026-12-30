@@ -68,7 +68,7 @@ fits() { # is the boot area of the other half what is in this file?
     test "${sum%% *}" = "$(digest "$1")"
 }
 write() {
-    rm -f "$piece" "$piece.at" "$note"
+    rm -f "$piece" "$piece.at" "$note" /tmp/ac86u-boot.kernel
     mtd write "$work/empty" backup && fits "$work/empty" || return 1
     say 'Writing the system...'
     ubiformat "/dev/mtd$storage" -y -q -f "$work/root" || return 1

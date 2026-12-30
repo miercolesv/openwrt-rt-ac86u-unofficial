@@ -129,6 +129,16 @@ merged() { # the other boot area with the saved block in it
 keeps() { # can the other installation make itself the default? Its device tree says so (patch 0062)
     dd if="/dev/mtd${backup}ro" bs=131072 count=80 2>/dev/null | tr '\0' '\n' | grep 'rt-ac86u-dual-boot-keeps$' >/dev/null
 }
+kernels() { # sets linux_a and linux_b. Unpacking the kernel of the other one takes a moment, so once per start
+    seen=/tmp/ac86u-boot.kernel
+    if [ ! -s "$seen" ]; then
+        "$base/state" kernel < "/dev/mtd${backup}ro" > "$seen.$$" || echo unknown > "$seen.$$"
+        mv "$seen.$$" "$seen"
+    fi
+    linux_a=$(uname -r)
+    linux_b=$(cat "$seen")
+    if [ "$current" = B ]; then set -- "$linux_b" "$linux_a"; linux_a=$1; linux_b=$2; fi
+}
 trial() { # does this installation run without being the one for the next start, and nobody chose that since the start?
     [ ! -e /tmp/ac86u-boot.ready ] && { [ "$pref" != "$current" ] || [ "$choice" = 2 ]; }
 }
@@ -251,13 +261,14 @@ case "$action" in
     if [ -s /tmp/ac86u-boot.returned ]; then echo "Slot $(cat /tmp/ac86u-boot.returned) was tried and did not stay. This is the installation from before."; fi
     exit 0 ;;
  list)
-    printf '%-6s %-10s %-10s %s\n' SLOT RUNNING NEXT OFFSET
+    kernels
+    printf '%-6s %-10s %-10s %-10s %s\n' SLOT RUNNING NEXT OFFSET KERNEL
     for letter in A B; do
-        running=no; next=no; offset=1
+        running=no; next=no; offset=1; linux=$linux_a
         if [ "$current" = "$letter" ]; then running=yes; fi
         if [ "$pref" = "$letter" ]; then next=yes; fi
-        if [ "$letter" = B ]; then offset=96; fi
-        printf '%-6s %-10s %-10s %s MiB\n' "$letter" "$running" "$next" "$offset"
+        if [ "$letter" = B ]; then offset=96; linux=$linux_b; fi
+        printf '%-6s %-10s %-10s %-10s %s\n' "$letter" "$running" "$next" "$offset MiB" "$linux"
     done
     exit 0 ;;
 esac
@@ -273,8 +284,9 @@ if [ "$action" = status ]; then
     fi
     if [ -s /tmp/ac86u-boot.returned ]; then mode="$mode,\"returned\":\"$(cat /tmp/ac86u-boot.returned)\""; fi
     if [ "$current" = A ]; then a=$running; b=$standby; else a=$standby; b=$running; fi
-    printf '{"state":"ready","current":"%s","preferred":"%s","version":%s,"numbers":{"A":"%s","B":"%s"}%s}\n' \
-        "$current" "$pref" "$version" "$a" "$b" "$mode"
+    kernels
+    printf '{"state":"ready","current":"%s","preferred":"%s","version":%s,"numbers":{"A":"%s","B":"%s"},"kernels":{"A":"%s","B":"%s"}%s}\n' \
+        "$current" "$pref" "$version" "$a" "$b" "$linux_a" "$linux_b" "$mode"
     exit 0
 fi
 case "$action" in
