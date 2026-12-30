@@ -67,6 +67,9 @@ power while you select.
 
 1. Open System > Dual Boot. The one that runs shows `Running · Default`.
 2. Click **Try slot B** and confirm. Wait until B shows `Tried at the next start`.
+
+   ![Dual Boot page in LuCI: slot A is running and the default, slot B is on standby, below them the button Try slot B](images/dual-boot.png)
+
 3. Click **Reboot into slot B** and confirm.
 
 **In the Terminal** it is the same in two steps. Go on to the second only if the first ends with `Slot B selected for a try`:
