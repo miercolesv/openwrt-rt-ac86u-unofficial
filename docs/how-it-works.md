@@ -138,6 +138,33 @@ in LuCI, under Network > Firewall.
 
 The kernel log and `/sys/module/ac86u_runner_nat/parameters/stats` show what it does.
 
+### The switch and the radios
+
+**Cable.** The switch in the chip has several ports towards the inside. Linux keeps the one it always had, port 8. The engine gets port 5. Rules in the
+switch send only those connections to port 5 that Linux has already allowed. Everything else still takes the normal way.
+
+**Wi-Fi.** A radio and the driver `brcmfmac` exchange packets through rings in memory. ASUS' programs for the engine can work with such rings,
+because ASUS' own Wi-Fi driver uses them, and those of `brcmfmac` have the same layout. So the engine takes over the rings of the radio. The
+radio wakes the engine directly over PCIe, without an interrupt for the CPU. Packets for the router itself are passed on to Linux.
+
+### How it was found
+
+Broadcom's source code for a related router is public, but its programs for the engine and its tables differ from those of this router. So it
+helped to understand the engine and could not be used as it is. The work was done between 24 and 28 December 2026:
+
+1. **Read and emulate.** ASUS' driver was taken apart, and parts of it ran in an emulator on a computer, to see which values it writes where, and
+   what an entry for a connection looks like.
+2. **One step at a time on the router:** read the state of the engine, write its memory, start its four processors with a harmless program,
+   then with ASUS' programs. Next came the packet buffers, and one packet in a loop.
+3. **The first translated packets**, still in a loop inside the chip. The engine did 1.79 million translations a second with short packets, and 1.91 Gbit/s
+   with long ones, where the port was the limit.
+4. **Real connections by cable**, then the switch rules and the link to OpenWrt's flow offloading.
+5. **Wi-Fi:** first uploads over 5 GHz, then downloads, then both radios together.
+
+Two of the faults on the way: clearing the queues of a device that leaves upset the count of packets in use and stopped both radios. And when
+the queue to a device was full, the engine dropped packets of Linux without giving their places back. In the emulator, Linux could not
+send any more after 256 of them.
+
 ## The radio firmware
 
 Each radio has a small processor of its own that runs closed software by Broadcom. Linux loads it at every start and talks to it through the
