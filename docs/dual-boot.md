@@ -68,7 +68,9 @@ power while you select.
 1. Open System > Dual Boot. The one that runs shows `Running · Default`.
 2. Click **Try slot B** and confirm. Wait until B shows `Tried at the next start`.
 
-   ![Dual Boot page in LuCI: slot A is running and the default, slot B is on standby, below them the button Try slot B](images/dual-boot.png)
+   ![Dual Boot page in LuCI: a table with the status and kernel of both slots. Slot A is running and the default, slot B is on standby, with the button Try slot B](images/dual-boot.png)
+
+   In v0.9.3-beta.4 the page looks different, the buttons are the same.
 
 3. Click **Reboot into slot B** and confirm.
 

@@ -7,6 +7,7 @@
  *                           itself turns this into 1 before it starts the system
  *   state boot < BOOT       number of the installation, and what it is: "016 openwrt", "016 damaged" (OpenWrt,
  *                           but not complete), "007 other", or "none empty"
+ *   state kernel < BOOT     version of the Linux in this boot area, read from the packed kernel itself
  *   state root UBI          is it a complete UBI with a complete system in it?
  *   state same IMAGE MTD    does the flash hold this UBI image? Bad blocks are left out
  *   state other N 0|1       number for the other installation, so that N stays the one that starts
@@ -160,6 +161,247 @@ static int boot(void)
 	printf("%s %s\n", *tag ? tag : "none",
 	       !*tag ? "empty" : !file[0].ino ? "other" : whole ? "openwrt" : "damaged");
 	return 0;
+}
+
+/*
+ * The kernel is packed with LZMA, and no other tool on the router can unpack that. Unpacks to "out" until the
+ * text "Linux version " is there. See lzma-specification.txt in the LZMA SDK for the names and numbers.
+ */
+#define LITERALS 1846u
+#define UNPACKED (64u << 20)
+static uint16_t prob[LITERALS + (768u << 4)];
+static unsigned char packed[BOOT_BLOCKS * BLOCK], out[UNPACKED];
+static uint32_t in, in_end, range, code;
+
+static unsigned bit(uint16_t *p)
+{
+	uint32_t bound;
+
+	if (range < 1u << 24) {
+		range <<= 8;
+		code = code << 8 | (in < in_end ? packed[in] : 0);
+		in++;
+	}
+	bound = (range >> 11) * *p;
+	if (code < bound) {
+		range = bound;
+		*p += (2048 - *p) >> 5;
+		return 0;
+	}
+	range -= bound;
+	code -= bound;
+	*p -= *p >> 5;
+	return 1;
+}
+
+static unsigned tree(uint16_t *p, unsigned bits)
+{
+	unsigned m = 1;
+
+	for (unsigned i = 0; i < bits; i++)
+		m = m << 1 | bit(p + m);
+	return m - (1u << bits);
+}
+
+static unsigned reverse(uint16_t *p, unsigned bits)
+{
+	unsigned m = 1, v = 0;
+
+	for (unsigned i = 0; i < bits; i++) {
+		unsigned b = bit(p + m);
+
+		m = m << 1 | b;
+		v |= b << i;
+	}
+	return v;
+}
+
+static unsigned length(uint16_t *p, unsigned pos)
+{
+	if (!bit(p))
+		return 2 + tree(p + 2 + (pos << 3), 3);
+	if (!bit(p + 1))
+		return 10 + tree(p + 130 + (pos << 3), 3);
+	return 18 + tree(p + 258, 8);
+}
+
+static int banner(uint32_t from, uint32_t to)
+{
+	static const char text[] = "Linux version ";
+	const unsigned char *p = out + from, *end = out + to;
+
+	while ((p = memmem(p, end - p, text, 14))) {
+		size_t n = 0;
+
+		p += 14;
+		while (p + n < end && n < 40 && ((p[n] >= '0' && p[n] <= '9') || (p[n] >= 'a' && p[n] <= 'z') ||
+		       (p[n] >= 'A' && p[n] <= 'Z') || (n && strchr(".-+_", p[n] ? p[n] : ' '))))
+			n++;
+		if (n && p[0] >= '0' && p[0] <= '9' && p + n < end && p[n] == ' ') {
+			printf("%.*s\n", (int)n, (const char *)p);
+			return 0;
+		}
+	}
+	return 1;
+}
+
+static int unpack(uint32_t size)
+{
+	/* Where the tables start: match, rep, rep0, rep1, rep2, rep0long, slot, place, align, len, replen */
+	uint16_t *match = prob, *rep = prob + 192, *g0 = prob + 204, *g1 = prob + 216, *g2 = prob + 228,
+		 *longer = prob + 240, *slots = prob + 432, *place = prob + 688, *align = prob + 802,
+		 *len1 = prob + 818, *len2 = prob + 1332, *literal = prob + LITERALS;
+	uint32_t r0 = 0, r1 = 0, r2 = 0, r3 = 0, at = 0, seen = 0;
+	unsigned st = 0, lc, lp, pb, d = packed[0];
+
+	if (size < 18 || d >= 9 * 5 * 5)
+		return 1;
+	lc = d % 9;
+	lp = d / 9 % 5;
+	pb = d / 45;
+	if (lc + lp > 4)
+		return 1;
+	for (size_t i = 0; i < sizeof(prob) / sizeof(*prob); i++)
+		prob[i] = 1024;
+	in = 18;
+	in_end = size;
+	range = ~0u;
+	code = be(packed + 14);
+	while (at < UNPACKED && in < in_end + 5) {
+		unsigned pos = at & ((1u << pb) - 1), n, m;
+
+		if (at - seen >= 65536) {
+			if (!banner(seen > 64 ? seen - 64 : 0, at))
+				return 0;
+			seen = at;
+		}
+		if (!bit(match + (st << 4) + pos)) {
+			uint16_t *p = literal + 768 * (((at & ((1u << lp) - 1)) << lc) +
+				      ((at ? out[at - 1] : 0) >> (8 - lc)));
+
+			m = 1;
+			if (st >= 7) {
+				unsigned old = out[at - r0 - 1];
+
+				while (m < 256) {
+					unsigned want = old >> 7 & 1, b = bit(p + ((1 + want) << 8) + m);
+
+					old <<= 1;
+					m = m << 1 | b;
+					if (b != want)
+						break;
+				}
+			}
+			while (m < 256)
+				m = m << 1 | bit(p + m);
+			out[at++] = m;
+			st = st < 4 ? 0 : st < 10 ? st - 3 : st - 6;
+			continue;
+		}
+		if (bit(rep + st)) {
+			if (!at)
+				return 1;
+			if (!bit(g0 + st)) {
+				if (!bit(longer + (st << 4) + pos)) {
+					st = st < 7 ? 9 : 11;
+					if (r0 >= at)
+						return 1;
+					out[at] = out[at - r0 - 1];
+					at++;
+					continue;
+				}
+			} else {
+				uint32_t t;
+
+				if (!bit(g1 + st)) {
+					t = r1;
+				} else {
+					if (!bit(g2 + st)) {
+						t = r2;
+					} else {
+						t = r3;
+						r3 = r2;
+					}
+					r2 = r1;
+				}
+				r1 = r0;
+				r0 = t;
+			}
+			n = length(len2, pos);
+			st = st < 7 ? 8 : 11;
+		} else {
+			unsigned s;
+
+			r3 = r2;
+			r2 = r1;
+			r1 = r0;
+			n = length(len1, pos);
+			st = st < 7 ? 7 : 10;
+			s = tree(slots + ((n < 6 ? n - 2 : 3) << 6), 6);
+			r0 = s;
+			if (s >= 4) {
+				unsigned bits = (s >> 1) - 1;
+
+				r0 = (2 | (s & 1)) << bits;
+				if (s < 14) {
+					r0 += reverse(place + r0 - s, bits);
+				} else {
+					uint32_t v = 0;
+
+					for (unsigned i = 0; i < bits - 4; i++) {
+						if (range < 1u << 24) {
+							range <<= 8;
+							code = code << 8 | (in < in_end ? packed[in] : 0);
+							in++;
+						}
+						range >>= 1;
+						v <<= 1;
+						if (code >= range) {
+							code -= range;
+							v |= 1;
+						}
+					}
+					r0 += (v << 4) + reverse(align, 4);
+				}
+			}
+			if (r0 == ~0u)		/* the end mark */
+				break;
+		}
+		if (r0 >= at || n > UNPACKED - at)
+			return 1;
+		for (; n; n--, at++)
+			out[at] = out[at - r0 - 1];
+	}
+	return banner(seen > 64 ? seen - 64 : 0, at);
+}
+
+static int kernel(void)
+{
+	uint32_t ino = 0, size = 0;
+
+	/* As mkfs.jffs2 writes it, the name of a file comes before its content */
+	for (unsigned b = 0; b < BOOT_BLOCKS && fread(block, 1, BLOCK, stdin) == BLOCK && memcmp(block, "UBI#", 4); b++) {
+		uint32_t n;
+
+		for (unsigned i = 0; node(i, &n) == 1; i += (n + 3) & ~3u) {
+			const unsigned char *p = block + i;
+
+			if (is(p, 0xe001) && name_ok(p, n) && p[28] == 10 && !memcmp(p + 40, "vmlinux.lz", 10))
+				ino = le(p + 20);
+			if (!is(p, 0xe002) || n < 68 || !ino || le(p + 12) != ino)
+				continue;
+			/* not packed again by JFFS2, and one piece after the other */
+			if (p[56] || le(p + 44) != size || le(p + 48) != n - 68 || n - 68 > sizeof(packed) - size)
+				return 1;
+			memcpy(packed + size, p + 68, n - 68);
+			size += n - 68;
+		}
+	}
+	if (size < 20)
+		return 1;
+	/* 20 bytes for the bootloader, then LZMA */
+	memmove(packed, packed + 20, size - 20);
+	return unpack(size - 20);
 }
 
 static uint64_t be64(const unsigned char *p)
@@ -342,6 +584,8 @@ int main(int argc, char **argv)
 		return state();
 	if (argc == 2 && !strcmp(argv[1], "boot"))
 		return boot();
+	if (argc == 2 && !strcmp(argv[1], "kernel"))
+		return kernel();
 	if (argc == 3 && !strcmp(argv[1], "root"))
 		return root(argv[2]);
 	if (argc == 4 && !strcmp(argv[1], "same"))

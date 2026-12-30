@@ -2,7 +2,7 @@
 
 Boot areas, UBI blocks and the saved choice are made here byte by byte. The tools that write flash are
 stand-ins which write files, and can be told to stop after a number of steps, as if the power failed."""
-import json, struct, subprocess, sys, tempfile, zlib
+import json, lzma, random, struct, subprocess, sys, tempfile, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -25,10 +25,18 @@ def data(ino, content, offset, size, version):
     h += bytes(4)
     return pad(h + struct.pack('<II', jcrc(content), jcrc(h)) + content, (68 + len(content) + 3) & ~3)
 
-def boot(number, openwrt=True, fill=b'k', marker=True):
+def linux(version, lc=1, lp=2, pb=2, size=3 * M):
+    """A kernel as the build packs it: 20 bytes for the bootloader, then LZMA with these settings"""
+    rnd = random.Random(version); words = [rnd.randbytes(rnd.randrange(2, 40)) for _ in range(400)]
+    text = b''.join(rnd.choice(words) + bytes(rnd.randrange(3)) for _ in range(size // 20))
+    text = text[:size // 3] + b'Linux version %s\0' + text[size // 3:] + b'\0Linux version ' + version.encode() + b' (builder@host) #0 SMP\n' + rnd.randbytes(9000)
+    way = [dict(id=lzma.FILTER_LZMA1, lc=lc, lp=lp, pb=pb, dict_size=1 << 22)]
+    return b'\0' * 20 + lzma.compress(text, lzma.FORMAT_ALONE, filters=way)
+
+def boot(number, openwrt=True, fill=b'k', marker=True, kernel=None):
     """As mkfs.jffs2 writes it: names and pieces of the files one after the other, blocks filled up"""
     files = [(b'94908.dtb', b'dtb' + (b'\0rt-ac86u-dual-boot\0' if marker else b'') + (b'rt-ac86u-dual-boot-keeps\0' if marker == 'keeps' else b'') + b'-' * 9000),
-             (b'cferam.' + number.encode(), b'c' * 200000), (b'vmlinux.lz', fill * 1500000)]
+             (b'cferam.' + number.encode(), b'c' * 200000), (b'vmlinux.lz', kernel or fill * 1500000)]
     if openwrt: files.insert(0, (b'1-openwrt', b''))
     out, version = b'', 0
     def add(node):
@@ -322,7 +330,8 @@ def m_pair():
     """The router this was made on: 016 in A, 017 in B, choice 1 is A"""
     for slot, state in (('A', 1), ('B', 0)):
         r = Router(slot, '016' if slot == 'A' else '017', other('017' if slot == 'A' else '016'), state); s = r.status()
-        assert s == dict(state='ready', current=slot, preferred=slot, version=8242, numbers=dict(A='016', B='017')), s
+        assert s == dict(state='ready', current=slot, preferred=slot, version=8242, numbers=dict(A='016', B='017'),
+                         kernels={slot: '6.18.68', r.to: 'unknown'}), s
         assert r.run('status') == 0 and r.out == f'Running {slot}   Next {slot}   Selector version 8242\n', r.out
         assert r.run('list') == 0 and r.run('verify') == 0 and r.run('next', r.to, '--keep') == 0 and r.status()['preferred'] == r.to
         assert r.read(12) == (r.root / f'choice{1 - state}.1').read_bytes()
@@ -339,6 +348,24 @@ def cli():
     r = Router('A', '016', other('017'), 1)
     for a in ([], ['setup'], ['setup', '--confirm'], ['setup', 'x', '--force'], ['next', 'C'], ['next', 'B', '--now'], ['keep', 'B'], ['setup', 'x', '--confirm', 'y']): assert r.run(*a) == 2, a
     return 'wrong arguments'
+
+def kernels(slot):
+    r = Router(slot, '016', other('017', kernel=linux('6.12.5-rc1')), 1); s = r.status(); assert s['kernels'] == {slot: '6.18.68', r.to: '6.12.5-rc1'}, s
+    assert r.run('list') == 0 and [l.split()[-1] for l in r.out.splitlines()[1:]] == [s['kernels'][x] for x in 'AB'], r.out
+    assert r.run('next', r.to, '--keep') == 0 and r.run('next', slot) == 0 and r.setup('--confirm') == 0, r.out
+    s = r.status(); assert s['kernels'][r.to] == 'unknown', s                                     # not the one from before
+    return f'the kernel of each slot, read from {slot}'
+
+def unpacks():
+    def ask(kernel): return subprocess.run([cc, 'kernel'], input=boot('016', kernel=kernel), capture_output=True, timeout=60)
+    for i, way in enumerate(((1, 2, 2), (3, 0, 2), (0, 0, 0), (0, 4, 4), (4, 0, 1))):
+        a = ask(linux(f'6.{i}.7', *way)); assert (a.returncode, a.stdout) == (0, b'6.%d.7\n' % i), (way, a)
+    good = linux('6.1.7', size=M); rnd = random.Random(1)
+    for i in range(40):
+        bad = bytearray(good[:rnd.randrange(20, len(good))] if i % 2 else good)
+        for _ in range(3): bad[rnd.randrange(20, len(bad))] ^= 1 << rnd.randrange(8)
+        a = ask(bytes(bad)); assert a.returncode in (0, 1) and (a.returncode or a.stdout.count(b'\n') == 1), a
+    return 'kernels packed in five ways, and 40 damaged ones'
 
 def none(b, u): return b, u
 jobs = [(installs, a) for a in (
@@ -366,7 +393,7 @@ jobs += [(lambda k: refuses(**k), (k,)) for k in (
     dict(name='while the other half starts next', text='next start uses slot B', state=1),
     dict(name='during another operation', text='busy', change=lambda r: r.write('tmp/ac86u-boot.reboot', '') or r.write('tmp/ac86u-boot.failed', '') or (r.root / 'tmp/ac86u-boot.failed').unlink() or (r.root / 'tmp/ac86u-boot.reboot').rename(r.root / 'tmp/ac86u_sel')))[:-1]]
 jobs += [(onedisk, ()), (m_pair, ()), (rescue, ()), (cli, ()), (next_is_other, ()), (older_version, ())]
-jobs += [(f, (s,)) for f in (in_trial, came_back) for s in 'AB'] + [(try_cut, (s, n)) for s in 'AB' for n in (1, 2)] + [(try_fails, (n,)) for n in (1, 2)]
+jobs += [(unpacks, ())] + [(f, (s,)) for f in (in_trial, came_back, kernels) for s in 'AB'] + [(try_cut, (s, n)) for s in 'AB' for n in (1, 2)] + [(try_fails, (n,)) for n in (1, 2)]
 
 def one(job):
     try: return True, job[0](*job[1])
@@ -374,7 +401,7 @@ def one(job):
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as d:
         cc = Path(d) / 'state'
-        subprocess.run(['cc', '-std=gnu99', '-Wall', '-Wextra', '-Werror', '-o', cc, src / 'state.c'], check=True)
+        subprocess.run(['cc', '-std=gnu99', '-Wall', '-Wextra', '-Werror', '-O1', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-o', cc, src / 'state.c'], check=True)
         good = True
         with ThreadPoolExecutor(4) as pool:
             for ok, text in pool.map(one, jobs): good &= ok; print('ok  ' if ok else 'BAD ', text, flush=True)

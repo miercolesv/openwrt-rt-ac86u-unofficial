@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- The Dual Boot page looks like the rest of LuCI, and shows the kernel of each installation. So does `dualboot list`.
+
 ## v0.9.3-beta.4
 
 - **Dual boot comes back by itself.** The other installation starts for a try. It stays if it runs well for a minute, otherwise the one from before starts again.
