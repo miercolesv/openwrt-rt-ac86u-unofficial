@@ -1,7 +1,7 @@
 # OpenWrt for the ASUS RT-AC86U (unofficial)
 
-This is OpenWrt for a router that OpenWrt itself does not support. You get a ready image, guides for every step, and
-the scripts and patches to build it yourself.
+This is OpenWrt for a router that OpenWrt itself does not support, **with the hardware NAT and Wi-Fi offload of its Broadcom chip working**.
+You get a ready image, guides for every step, and the scripts and patches to build it yourself.
 
 > **This is a beta.** v0.9.3-beta.4 runs on one router, since 29 December 2026, installed as an update. A first install of
 > this image has not been tried, and there is no experience over weeks yet. Install it only if you can live without the router for a while.
@@ -10,9 +10,10 @@ It is not made or supported by OpenWrt or ASUS.
 
 ## What you get
 
+- **[Hardware NAT and Wi-Fi offload](#hardware-nat-and-wi-fi-offload)**: the packet engine of the chip forwards connections by cable and over both
+  radios, with a driver written for this port. In a speed test over 5 GHz about 99 % of the traffic went past the CPU, which stayed at 5 % or less.
 - Current OpenWrt with kernel 6.18 and its web interface, LuCI, also over HTTPS.
 - **160 MHz Wi-Fi on 5 GHz.** A computer on the test router downloads at about 900 to 940 Mbit/s with it. The network ports, at 1 Gbit/s, allow no more.
-- **Hardware NAT** for cable and both radios: about 99 % of a speed test over 5 GHz went past the CPU, which stayed at 5 % or less.
 - WPA2 and WPA3 on both radios, on 5 GHz also at 160 MHz.
 - **63 MB for settings and packages.** The rest of the flash can become one of two things:
   - [the full storage](docs/full-storage.md): 163 MB instead of 63 (measured with an earlier build), or
@@ -28,6 +29,24 @@ It is not made or supported by OpenWrt or ASUS.
 ![Dual Boot page in LuCI: a table with the status and kernel of both slots. Slot A is running and the default, slot B is on standby, with the button Try slot B](docs/images/dual-boot.png)
 
 *Dual boot on the test router: two installations, one button to try the other one. This page is newer than v0.9.3-beta.4, where it looks different and shows no kernel.*
+
+## Hardware NAT and Wi-Fi offload
+
+The BCM4906 has a packet engine, called Runner, that can forward packets without the CPU. ASUS' firmware uses it, Linux has no driver for it. This port
+has one: `ac86u_runner_nat`. It was worked out from ASUS' firmware, first in an emulator and then step by step on the router.
+
+It covers the radios too. A packet from a Wi-Fi device goes from the radio straight into the engine and out of the network port, and the other
+way round. The CPU only sees the start of a connection.
+
+| 5 GHz | Through the CPU | In hardware |
+|---|---|---|
+| Upload at 80 MHz, `iperf3` | 634 to 687 Mbit/s, one core at about 80 % | 665 to 671 Mbit/s, cores at about 3 % |
+| Speed test at 160 MHz, download | 595 Mbit/s | 812 Mbit/s |
+| Highest load of the two cores in that speed test | 87 % and 52 % | 2 % and 4 % |
+
+These are builds from before the release, and the speed test ran once each way, so compare the load rather than the speed. In `iperf3` at 160 MHz
+the CPU alone also reached 928 Mbit/s with one connection, and 688 with four. [How it works and how it was found](docs/how-it-works.md#hardware-nat), and
+[its limits](#know-the-limits).
 
 ## Speed
 
